@@ -7,7 +7,7 @@ import { PEOPLE, QUEST_BY_ID, CHAPTERS } from './story.js';
 import * as X from './expedition.js';
 import * as E from './extras.js';
 import * as C from './cloud.js';
-export const APP_VERSION = '0.40';
+export const APP_VERSION = '0.41';
 import { loadSprites, spriteProgress } from './render.js';
 import { cam, view, initRender, draw, centerOn, s2w, zoomAt, clampCam, hit, floater, screenSize, cats, setCatGrid, catGo, people, setPeople, setErrands, tileCenterScreen, penCheer } from './render.js';
 
@@ -299,7 +299,7 @@ function hudTipHtml(k) {
       const left = fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '');
       return `<h4>${ui(se.name.toLowerCase(), se.icon)} ${se.name}</h4>
         <p>Each season lasts one day. <b>${left}</b> until the next one.</p>
-        <b>In season now</b><div class="tipchips">${se.crops.filter(c => CROPS[c]).map(c => `<span class="chip">${art(c)} ${CROPS[c].name}</span>`).join('')}</div>
+        <b>In season now</b><div class="tipchips">${se.crops.map(c => `<span class="chip">${art(c)} ${nm(c)}</span>`).join('')}</div>
         <p class="sub">In-season crops grow 25% faster, pay more in orders, and count toward the ${E.fairName()}.</p>
         ${S.level >= 6 ? '<button class="btn sm" data-tip="fair">See the Fair</button>' : ''}`;
     }
@@ -1374,7 +1374,7 @@ function fairHtml() {
   const claim = E.fairClaimable() ? `<div class="tierclaim">${rewardLine(E.fairPrize(f.got))}<button class="btn gold sm" data-act="claimFair">Claim prize ${f.got + 1}</button></div>` : '';
   return `<div class="fairhead">${ui(se.name.toLowerCase(), se.icon).replace('class="ui"', 'class="bigimg sm"')}<div><div class="qkind">This season</div><h3 style="margin:2px 0">${E.fairName()}</h3>
       <div class="sub" style="margin:0">Ends in ${fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '')}</div></div></div>
-    <p>Deliver <b>in-season</b> goods in orders to fill the ribbon track. In season now: ${se.crops.map(c => `<span class="chip">${art(c)} ${CROPS[c].name}</span>`).join(' ')}</p>
+    <p>Deliver <b>in-season</b> goods in orders to fill the ribbon track. In season now: ${se.crops.map(c => `<span class="chip">${art(c)} ${nm(c)}</span>`).join(' ')}</p>
     <div class="track"><div class="fill" style="width:${Math.min(100, f.n / max * 100)}%"></div>${tiers}</div>${claim}
     <p class="sub" style="text-align:center">${f.n} in-season goods delivered${f.got >= E.FAIR_TIERS.length ? ' · all prizes won this season!' : ''}</p>
     <div class="tierlist">${E.FAIR_TIERS.map((n, i) => `<div class="row"><b style="width:60px">Prize ${i + 1}</b><span class="sub" style="margin:0;width:70px">${n} goods</span>${rewardLine(E.fairPrize(i))}${i < f.got ? ' ✔' : ''}</div>`).join('')}</div>`;
