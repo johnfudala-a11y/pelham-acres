@@ -1,9 +1,11 @@
 // Pelham Acres — isometric canvas renderer. Placeholder art drawn in code;
 // later each type can be swapped for an AI-generated sprite via SPRITES.
-import { TW, TH, MAP, BUILD, CROPS, ITEMS } from './data.js';
-import { S, now, fieldReady, jobsDone, animalState, rentDue, penAnimal, season, trainState } from './game.js';
+import { TW, TH, MAP, BUILD, CROPS, ITEMS, LAND, FRUIT, RIVER, RIVER_W } from './data.js';
+import { S, now, fieldReady, jobsDone, animalState, rentDue, penAnimal, season, trainState, ownsLand, honeyDue, treeReady, treeMature, fruitGrow, fruitRegrow } from './game.js';
 import { isHoliday, holidayDay, X_SPRITES, CAT_HATS, FOLK_HATS, BULBS } from './holiday.js';
 import { setNavGrid, planTo, wander, stepWalker, isWalking, unstick, walkable } from './nav.js';
+import { roadTexture, ROAD_TEX, ROAD_STYLE } from './roads.js';
+import { drawTrainScene } from './train.js';
 
 export const cam = { x: 0, y: 0, z: 1 };
 export const view = { ghost: null, floaters: [], plantCrop: null, guide: null };
@@ -20,13 +22,15 @@ const SPRITE_CFG = {
   townHall: { k: 1, iso: 1 }, generalStore: { k: 1, iso: 1 }, schoolhouse: { k: 1, iso: 1 }, clockTower: { k: 0.62, iso: 1 }, bandstand: { k: 1, iso: 1 }, station: { k: 1, iso: 1 },
   xmasTree: { k: 0.9 }, snowman: { k: 0.72 }, presents: { k: 0.85 }, sapling: { k: 0.62 }, candyCanes: { k: 0.55 }, poinsettia: { k: 0.62 }, xlantern: { k: 0.42 }, nutcracker: { k: 0.4 }, gingerbread: { k: 0.96 }, sleigh: { k: 1 },
   flowers: { k: 0.92 }, hedge: { k: 0.85 }, bench: { k: 0.88 }, lamp: { k: 0.4 }, pond: { k: 0.97 }, gazebo: { k: 1, iso: 1 }, fountain: { k: 1, iso: 1 }, windmill: { k: 0.55, iso: 1 },
+  ciderPress: { k: 1, iso: 1 }, creamery: { k: 1, iso: 1 }, honeyHouse: { k: 1, iso: 1 }, fishingHut: { k: 1.04, iso: 1 }, glasshouse: { k: 1, iso: 1 }, beehive: { k: 0.62 },
 };
 const XMAS_DECOR = Object.keys(BUILD).filter(k => BUILD[k].holiday);   // only fetched in December, or once one has been placed
-const SPRITE_NAMES = [...Object.keys(SPRITE_CFG).filter(k => !XMAS_DECOR.includes(k)), 'coop', 'cowshed', 'sheepfold', 'tree-spring', 'tree-summer', 'tree-fall', 'tree-winter', 'rock',
+const SPRITE_NAMES = [...Object.keys(SPRITE_CFG).filter(k => !XMAS_DECOR.includes(k)), 'coop', 'cowshed', 'sheepfold', 'goatYard', 'pigPen', 'goat', 'pig', 'sign-sale',
+  ...['apple', 'cherry', 'peach'].flatMap(f => ['tree-' + f, 'tree-' + f + '-bare']), 'tree-sapling', 'tree-blossom', 'tree-spring', 'tree-summer', 'tree-fall', 'tree-winter', 'rock',
   'chicken', 'cow', 'sheep', 'ollie', 'ollie-sleep', 'ollie-belly', 'milo', 'milo-sleep', 'milo-pounce', 'ollie-w1', 'ollie-w2', 'milo-r1', 'milo-r2', 'milo-sit','p-hattie', 'p-joe', 'p-dottie', 'p-tom', 'p-rosa', 'p-finch', 'p-ellis',
   'soil', 'sprout', 'growing', ...Object.keys(CROPS).map(c => 'crop-' + c),
-  'tex-grass', 'tex-forest', 'windmill-sails', ...['buttercup', 'violet', 'clover', 'pebbles', 'mushroom', 'dirt', 'dandelion', 'log', 'shrub', 'duck', 'mallard', 'butterfly1', 'butterfly2', 'bird'].map(n => 'dc-' + n),
-  ...['hattie', 'joe', 'dottie', 'tom', 'rosa', 'finch', 'ellis'].flatMap(id => ['p-' + id + '-w1', 'p-' + id + '-w2'])];
+  'tex-grass', 'tex-forest', 'windmill-sails', ...['buttercup', 'violet', 'clover', 'pebbles', 'mushroom', 'dirt', 'dandelion', 'log', 'shrub', 'duck', 'mallard', 'butterfly1', 'butterfly2', 'bird', 'reeds', 'lilypads'].map(n => 'dc-' + n),
+  'p-bea', 'p-hank', ...['hattie', 'joe', 'dottie', 'tom', 'rosa', 'finch', 'ellis', 'bea', 'hank'].flatMap(id => ['p-' + id + '-w1', 'p-' + id + '-w2'])];
 // ---------- Christmas: snowy, lit-up versions of the pictures stand in for the everyday ones ----------
 let xmas = isHoliday();
 const SWAP = { 'tex-grass': 'x-tex-snow', 'tex-forest': 'x-tex-forest' };
@@ -137,11 +141,12 @@ function heightOf(o) {
   if (b.kind === 'pen') return 36;
   if (b.kind === 'decor') return o.t === 'lamp' ? 40 : o.t === 'windmill' ? 100 : o.t === 'gazebo' ? 50 : o.t === 'fountain' ? 36 : 18;
   if (b.kind === 'field') return o.crop ? 30 : 0;
-  if (b.kind === 'path') return 0;
+  if (b.kind === 'path' || b.kind === 'water') return 0;
+  if (b.kind === 'orchard') return treeMature(o) ? 66 : 44;
   return (b.hgt || 30) + 18 + (b.w + b.h) * 3;
 }
 // fields join the depth-sorted pass once crops are painted (ripe crops stand up off the ground)
-const isFlat = o => { const k = BUILD[o.t].kind; return k === 'path' || (k === 'field' && !spr('soil')); };
+const isFlat = o => { const k = BUILD[o.t].kind; return k === 'path' || k === 'water' || (k === 'field' && !spr('soil')); };
 
 // ---------- drawing primitives per kind ----------
 function drawBox(x, y, w, h, hgt, wall, roof, roofH, icon) {
@@ -237,13 +242,175 @@ function drawField(o, t) {
 
 // a soft bank of snow around the inside edge of a plot
 function snowEdge(x, y, w, h, lw) { ctx.save(); poly(diamond(x, y, w, h, 1.2), null, null); ctx.strokeStyle = 'rgba(246,250,255,.92)'; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore(); }
-function drawPath(o) { poly(diamond(o.x, o.y, 1, 1, 1), xmas ? '#D3D6DC' : '#CFC6B4', xmas ? 'rgba(250,252,255,.9)' : 'rgba(90,80,60,.35)'); const [cx, cy] = P(o.x + 0.5, o.y + 0.5); ctx.fillStyle = 'rgba(120,110,90,.35)'; for (const [dx, dy] of [[-8, 0], [6, -3], [2, 5]]) { ctx.beginPath(); ctx.ellipse(cx + dx, cy + dy, 5, 2.5, 0, 0, 7); ctx.fill(); } }
+// ---------- roads: cobble, gravel and dirt, textured in perspective and joined seamlessly ----------
+let roadAt = new Map();
+const isRoad = (x, y) => roadAt.has(x * 1000 + y);
+let fenceAt = new Set();
+function indexRoads() {
+  roadAt = new Map(); fenceAt = new Set();
+  waterAt = new Set();
+  for (const o of S.objs) { if (BUILD[o.t].kind === 'path') roadAt.set(o.x * 1000 + o.y, o.t); else if (o.t === 'fence') fenceAt.add(o.x * 1000 + o.y); else if (o.t === 'water') waterAt.add(o.x * 1000 + o.y); }
+}
+const roadPat = {};
+function roadPattern(t) {
+  if (roadPat[t] !== undefined) return roadPat[t];
+  const p = ctx.createPattern(roadTexture(t), 'repeat');
+  if (p && p.setTransform) { p.setTransform(new DOMMatrix([2 / ROAD_TEX, 0, 0, 2 / ROAD_TEX, 0, 0])); return (roadPat[t] = p); }
+  return (roadPat[t] = null);
+}
+// gentle, stable wobble for ragged road edges (same value for the same spot on the map)
+const wob = (u, v) => 0.5 + 0.25 * Math.sin(u * 23.7 + v * 11.3) + 0.15 * Math.sin(u * 61.1 - v * 47.9) + 0.1 * Math.sin(u * 7.3 + v * 19.1);
+// the four sides of a tile in grid space: start corner, end corner, inward direction, neighbour offset
+const SIDES = [[[0, 0], [1, 0], [0, 1], [0, -1]], [[1, 0], [1, 1], [-1, 0], [1, 0]], [[1, 1], [0, 1], [0, -1], [0, 1]], [[0, 1], [0, 0], [1, 0], [-1, 0]]];
+const TUFT_COL = { Spring: ['#6FAE3E', '#8CC152', '#558F31'], Summer: ['#5E9A35', '#7DB246', '#4A7F2A'], Fall: ['#9C9A3E', '#B5A24A', '#7E7E33'], Winter: ['#E8EEF2', '#C9D3D8', '#AEB9BF'] };
+function drawPath(o) {
+  const st = ROAD_STYLE[o.t] || ROAD_STYLE.path, x = o.x, y = o.y, se = season();
+  const open = SIDES.map(sd => !isRoad(x + sd[3][0], y + sd[3][1]));
+  // outline: open sides pulled in a little (ragged for gravel and dirt), joined sides pushed out a hair to hide seams
+  const pts = [];
+  SIDES.forEach((sd, i) => {
+    const [a, b, n] = sd, steps = open[i] && st.ragged ? 6 : 1;
+    for (let k = 0; k <= steps; k++) {
+      const f = k / steps, u = x + a[0] + (b[0] - a[0]) * f, v = y + a[1] + (b[1] - a[1]) * f;
+      const off = open[i] ? st.inset + st.ragged * (k === 0 || k === steps ? 0.5 : wob(u, v)) : -0.006;
+      pts.push([u + n[0] * off, v + n[1] * off]);
+    }
+  });
+  ctx.save();
+  ctx.transform(hw, hh, -hw, hh, 0, 0);          // draw in grid space so the texture lies flat on the ground
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath();
+  const pat = roadPattern(o.t);
+  if (pat) { ctx.fillStyle = pat; ctx.fill(); ctx.clip(); }
+  else { ctx.clip(); ctx.drawImage(roadTexture(o.t), x - (x % 2), y - (y % 2), 2, 2); }
+  // a soft rim along open edges so the road sits down into the grass
+  SIDES.forEach((sd, i) => {
+    if (!open[i]) return;
+    const [a, , n] = sd, e0 = [x + a[0] + n[0] * st.inset, y + a[1] + n[1] * st.inset];
+    const g = ctx.createLinearGradient(e0[0], e0[1], e0[0] + n[0] * 0.16, e0[1] + n[1] * 0.16);
+    g.addColorStop(0, st.rim); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - 0.1, y - 0.1, 1.2, 1.2);
+  });
+  if (se.name === 'Winter') { ctx.fillStyle = 'rgba(240,245,250,.42)'; ctx.fillRect(x - 0.1, y - 0.1, 1.2, 1.2); }
+  else if (se.name === 'Fall') { ctx.fillStyle = 'rgba(190,120,40,.08)'; ctx.fillRect(x - 0.1, y - 0.1, 1.2, 1.2); }
+  ctx.restore();
+  // little grass tufts creeping over the open edges
+  const cols = TUFT_COL[se.name] || TUFT_COL.Summer;
+  ctx.lineCap = 'round';
+  SIDES.forEach((sd, i) => {
+    if (!open[i]) return;
+    const [a, b, n] = sd, count = Math.round(st.tuft * 2 + hash(o.x * 97 + o.y * 13 + i) * 1.6);
+    for (let k = 0; k < count; k++) {
+      const f = 0.15 + 0.7 * hash(o.x * 31 + o.y * 17 + i * 7 + k * 5), u = x + a[0] + (b[0] - a[0]) * f + n[0] * st.inset, v = y + a[1] + (b[1] - a[1]) * f + n[1] * st.inset;
+      const [px, py] = P(u, v), s = 0.8 + hash(k * 11 + o.x + o.y * 3) * 0.6;
+      for (let j = 0; j < 5; j++) {
+        const ang = -Math.PI / 2 + (j - 2) * 0.38 + (hash(j + k * 9 + o.x) - 0.5) * 0.3, len = (3.2 + hash(j * 3 + k + o.y) * 2.6) * s;
+        ctx.strokeStyle = cols[j % 3]; ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(px + (j - 2) * 0.9, py + 1);
+        ctx.quadraticCurveTo(px + (j - 2) * 0.9 + Math.cos(ang) * len * 0.4, py + Math.sin(ang) * len * 0.6, px + (j - 2) * 0.9 + Math.cos(ang) * len, py + 1 + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    }
+  });
+}
 
+// ---------- the Pelham River: one smooth curve with muddy banks, drifting ripples and lily pads ----------
+let waterAt = new Set();
+const isWater = (x, y) => waterAt.has(x * 1000 + y);
+let riverPath = null;
+function drawRiver(pt, vis) {
+  if (!waterAt.size) return;
+  if (!riverPath) { riverPath = new Path2D(); RIVER.forEach(([x, y], i) => i ? riverPath.lineTo(x, y) : riverPath.moveTo(x, y)); }
+  const win = season().name === 'Winter';
+  ctx.save();
+  ctx.transform(hw, hh, -hw, hh, 0, 0);          // grid space
+  ctx.beginPath(); ctx.rect(0, 0, MAP, MAP); ctx.clip();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = xmas ? 'rgba(90,130,185,.3)' : 'rgba(70,58,30,.35)'; ctx.lineWidth = RIVER_W + 0.55; ctx.stroke(riverPath);     // damp edge
+  ctx.strokeStyle = xmas ? '#F7FBFF' : '#8C7A55'; ctx.lineWidth = RIVER_W + 0.3; ctx.stroke(riverPath);                 // muddy bank
+  ctx.strokeStyle = win ? '#A9C6D8' : '#3F82A6'; ctx.lineWidth = RIVER_W - 0.05; ctx.stroke(riverPath); // deep water
+  ctx.strokeStyle = win ? '#C4DAE6' : '#5A9FC0'; ctx.lineWidth = RIVER_W - 0.7; ctx.stroke(riverPath);  // lighter middle
+  ctx.strokeStyle = win ? 'rgba(255,255,255,.45)' : 'rgba(150,205,228,.55)'; ctx.lineWidth = 0.5; ctx.stroke(riverPath);
+  if (!win) {   // ripples drifting downstream
+    ctx.setLineDash([0.35, 1.4]); ctx.lineDashOffset = -pt / 900;
+    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 0.06; ctx.stroke(riverPath);
+    ctx.setLineDash([0.2, 2.1]); ctx.lineDashOffset = -pt / 700 + 0.9;
+    ctx.save(); ctx.translate(0.45, -0.25); ctx.stroke(riverPath); ctx.restore();
+    ctx.save(); ctx.translate(-0.4, 0.3); ctx.lineDashOffset = -pt / 1100 + 0.4; ctx.stroke(riverPath); ctx.restore();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+  // lily pads here and there on calm water
+  const lp = spr('dc-lilypads');
+  if (lp && !win) for (const k of waterAt) {
+    const x = Math.floor(k / 1000), y = k % 1000; if (hash(x * 17 + y * 131) > 0.2) continue;
+    const [cx, cy] = P(x + 0.5, y + 0.5); if (!vis(cx, cy)) continue;
+    drawSprite(lp, cx + Math.sin(pt / 2600 + x) * 1.5, cy + 6, 28, hash(x + y) < 0.5, true);
+  }
+}
+// ---------- orchard trees: sapling → blossom → leafy → laden with fruit ----------
+function drawOrchard(o, t) {
+  const f = BUILD[o.t].fruit, [cx, cy] = P(o.x + 0.5, o.y + 0.5), sway = Math.sin(t / 1100 + o.id) * 0.8;
+  let name;
+  if (!treeMature(o)) name = (o.ready - t) > fruitGrow(f) * 500 ? 'tree-sapling' : 'tree-blossom';
+  else name = treeReady(o) ? 'tree-' + f : 'tree-' + f + '-bare';
+  const im = spr(name);
+  const w = name === 'tree-sapling' || name === 'tree-blossom' ? 36 : 54;
+  if (im) drawSprite(im, cx + sway * 0.4, cy + 9, w, (o.id & 1) === 1);
+  else emoji(FRUIT[f].icon, cx, cy - 12, 18);
+  if (treeReady(o) && ((t / 900 + o.id) % 3) < 0.25) { ctx.fillStyle = 'rgba(255,255,255,.9)'; star(cx + 10, cy - 38, 3); }
+}
+// ---------- bees buzzing around a hive ----------
+function drawBees(o, t) {
+  const [cx, cy] = P(o.x + 0.5, o.y + 0.5);
+  for (let i = 0; i < 4; i++) {
+    const a = t / (380 + i * 90) + i * 1.7, r = 9 + i * 3;
+    const bx = cx + Math.cos(a) * r, by = cy - 20 + Math.sin(a * 1.3) * r * 0.5 - i * 2;
+    ctx.fillStyle = '#F2B53A'; ctx.beginPath(); ctx.ellipse(bx, by, 1.7, 1.2, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(40,30,10,.8)'; ctx.fillRect(bx - 0.3, by - 1.1, 0.7, 2.2);
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); ctx.ellipse(bx - 0.6, by - 1.5, 1, 0.6, -0.5, 0, 7); ctx.fill();
+  }
+}
+// ---------- land for sale: a soft mist over parcels you don't own yet, with a sign on each ----------
+function drawLandForSale(pt) {
+  if (!S.land || Object.keys(S.land).length < LAND.length) {
+    for (const l of LAND) {
+      if (ownsLand(l.id)) continue;
+      const d = diamond(l.x0, l.y0, l.x1 - l.x0 + 1, l.y1 - l.y0 + 1);
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(...d[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...d[i]); ctx.closePath();
+      ctx.fillStyle = 'rgba(232,238,242,.42)'; ctx.fill();
+      ctx.setLineDash([10, 8]); ctx.lineDashOffset = -pt / 120; ctx.strokeStyle = 'rgba(255,248,230,.85)'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+function drawLandSigns(t) {
+  const im = spr('sign-sale');
+  for (const l of LAND) {
+    if (ownsLand(l.id)) continue;
+    const sx = l.id === 'orchard' ? 31.5 : l.id === 'pasture' ? 15 : 31.5, sy = l.id === 'orchard' ? 15 : l.id === 'pasture' ? 31.5 : 31.5;
+    const [px, py] = P(sx, sy), bob = Math.sin(t / 900 + sx) * 1.5;
+    if (im) drawSprite(im, px, py + 6, 58, false);
+    ctx.save();
+    ctx.font = '700 11px "Fredoka", -apple-system, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const txt = l.name, sub = 'For sale · Lv ' + l.lvl, w = Math.max(ctx.measureText(txt).width, ctx.measureText(sub).width) + 18;
+    const y = py - 66 + bob;
+    ctx.fillStyle = 'rgba(255,246,226,.96)'; ctx.strokeStyle = '#8A5A2F'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(px - w / 2, y - 15, w, 30, 9) : ctx.rect(px - w / 2, y - 15, w, 30); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5A3A1A'; ctx.fillText(txt, px, y - 5);
+    ctx.font = '600 9px "Fredoka", -apple-system, system-ui, sans-serif'; ctx.fillStyle = '#8A5A2F'; ctx.fillText(sub, px, y + 7);
+    ctx.restore();
+  }
+}
 function drawTree(o, t) {
   const [cx, cy] = P(o.x + 0.5, o.y + 0.5);
   const v = hash(o.id), s = 0.85 + v * 0.35, sway = Math.sin(t / 900 + o.id) * 1.2;
   const tim = spr('tree-' + season().name.toLowerCase());
-  if (tim) { drawSprite(tim, cx + sway * 0.5, cy + 10, 62 * (0.9 + v * 0.2) * (season().name === 'Winter' ? 0.8 : 1), v > 0.5); if (xmas && litTree(o)) treeLights(cx + sway * 0.5, cy + 10, 62 * (0.9 + v * 0.2) * 0.8, 62 * (0.9 + v * 0.2) * 0.8 * tim.naturalHeight / tim.naturalWidth, o.id, t); return; }
+  if (tim) {
+    const w = 62 * (0.9 + v * 0.2) * (season().name === 'Winter' ? 0.8 : 1);
+    if (xmas && litTree(o)) drawLitTree(tim, cx + sway * 0.5, cy + 10, w, o.id); else drawSprite(tim, cx + sway * 0.5, cy + 10, w, v > 0.5);
+    return;
+  }
   ctx.fillStyle = 'rgba(0,0,0,.15)'; ctx.beginPath(); ctx.ellipse(cx + 4, cy + 2, 16 * s, 7 * s, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#6D4C30'; ctx.fillRect(cx - 3, cy - 18 * s, 6, 18 * s);
   const se = season(), si = SEASONS_IDX(se);
@@ -260,18 +427,7 @@ function drawTree(o, t) {
   if (dots) { ctx.fillStyle = dots; for (const [dx, dy] of [[6, -26], [-8, -24], [2, -40], [-2, -30], [9, -35]]) { ctx.beginPath(); ctx.arc(cx + dx * s + sway, cy + dy * s, 2.2, 0, 7); ctx.fill(); } }
 }
 const SEASONS_IDX = se => ['Spring', 'Summer', 'Fall', 'Winter'].indexOf(se.name);
-function drawTrain(o, b, t) {
-  const st = trainState(o);
-  if (st.status !== 'here') return;
-  // a little freight train parked along the front of the station
-  const cars = ['#2F3E46', '#B8432F', '#3A6EA5', '#6B8E23', '#C9A27A'];
-  for (let i = 0; i < cars.length; i++) {
-    const gx = o.x + b.w + 0.15, gy = o.y - 0.6 + i * 0.75;
-    const filled = i === 0 || (st.train.crates[i - 1] && st.train.crates[i - 1].filled);
-    drawBoxPlain(gx, gy, 0.55, 0.6, i === 0 ? 16 : 11, filled ? cars[i] : '#9A978F');
-    if (i === 0) { const [sx, sy] = P(gx + 0.3, gy + 0.2); ctx.fillStyle = `rgba(240,240,240,${0.5 + 0.3 * Math.sin(t / 300)})`; ctx.beginPath(); ctx.arc(sx, sy - 24 - (t / 40 % 10), 4, 0, 7); ctx.fill(); }
-  }
-}
+function drawTrain(o, b, t) { drawTrainScene(ctx, o, b, trainState(o), t, performance.now()); }
 // falling snow / leaves / petals, drawn in screen space
 function drawWeather(pt) {
   const si = SEASONS_IDX(season());
@@ -300,6 +456,8 @@ function drawRock(o) {
 // idle/graze = how long (ms) they stand around or keep their head down; walk = how far they go in one trip.
 const HERD_SPEC = {
   chicken: { speed: 0.75, stride: 0.09, hop: 1.6, waddle: 0.14, idle: [500, 1800], graze: [900, 2600], walk: [0.3, 1.0], space: 0.28 },
+  goat:    { speed: 0.42, stride: 0.16, hop: 2.2, waddle: 0.06, idle: [900, 2600], graze: [2000, 5000], walk: [0.4, 1.2], space: 0.45 },
+  pig:     { speed: 0.22, stride: 0.2,  hop: 0.8, waddle: 0.05, idle: [2000, 5000], graze: [3500, 9000], walk: [0.3, 0.9], space: 0.5 },
   cow:     { speed: 0.2,  stride: 0.3,  hop: 0.7, waddle: 0.03, idle: [2500, 6000], graze: [5000, 12000], walk: [0.4, 1.1], space: 0.6 },
   sheep:   { speed: 0.3,  stride: 0.22, hop: 1.0, waddle: 0.05, idle: [1800, 4500], graze: [3500, 9000], walk: [0.3, 1.0], space: 0.48 },
 };
@@ -372,7 +530,7 @@ function drawPen(o, b, t) {
   const shel = spr(o.t);
   if (shel) { const [sx] = P(o.x + 0.5, o.y + 0.5), sy = P(o.x + 1, o.y + 1)[1]; drawSprite(shel, sx, sy + 3, TW * 1.12, false); }
   else drawBox(o.x + 0.1, o.y + 0.1, 0.9, 0.9, 18, b.wall, b.roof, 12, null);
-  const a = penAnimal(o), aim = spr(b.animal), aw = { chicken: 22, cow: 38, sheep: 32 }[b.animal];
+  const a = penAnimal(o), aim = spr(b.animal), aw = { chicken: 22, cow: 38, sheep: 32, goat: 31, pig: 32 }[b.animal] || 30;
   const sp = HERD_SPEC[b.animal] || HERD_SPEC.sheep;
   const members = o.animals.map((an, i) => ({ an, i, m: herdStep(o, b, i, an, sp, t) }));
   members.sort((p, q) => (p.m.u + p.m.v) - (q.m.u + q.m.v)).forEach(({ an, i, m }) => {
@@ -490,6 +648,57 @@ function drawFenceRun(p1, p2, n, leftFace, gate) {
   }
 }
 
+// A white picket fence that joins up with the fences next to it (straight runs, corners and T's).
+function drawPicketFence(o) {
+  const x = o.x, y = o.y, isF = (i, j) => fenceAt.has(i * 1000 + j);
+  const xm = isF(x - 1, y), xp = isF(x + 1, y), ym = isF(x, y - 1), yp = isF(x, y + 1), C = [x + 0.5, y + 0.5];
+  const segs = [];   // each run goes from far to near, so pickets overlap correctly
+  if (!(xm || xp || ym || yp)) segs.push([[x, y + 0.5], [x + 1, y + 0.5]]);
+  else {
+    const lone = (xm + xp + ym + yp) === 1;
+    if (ym || (lone && yp)) segs.push([[x + 0.5, y], C]);
+    if (xm || (lone && xp)) segs.push([[x, y + 0.5], C]);
+    if (xp || (lone && xm)) segs.push([C, [x + 1, y + 0.5]]);
+    if (yp || (lone && ym)) segs.push([C, [x + 0.5, y + 1]]);
+  }
+  ctx.save(); ctx.lineJoin = 'round';
+  // soft shadow along the ground
+  ctx.strokeStyle = 'rgba(40,30,15,.2)'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+  for (const [A, B] of segs) { const p = P(...A), q = P(...B); ctx.beginPath(); ctx.moveTo(p[0] + 2.5, p[1] + 1.5); ctx.lineTo(q[0] + 2.5, q[1] + 1.5); ctx.stroke(); }
+  const OUT = 'rgba(95,80,60,.55)';
+  for (const [A, B] of segs) {
+    const alongX = A[1] === B[1];                     // runs along x face the lower left, which sits in shade
+    const face = alongX ? '#E3DCCD' : '#F7F2E8', edge = alongX ? '#C2B8A5' : '#D6CDBC';
+    const p = P(...A), q = P(...B), dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+    // two rails behind the pickets
+    for (const h of [4.5, 10]) {
+      ctx.fillStyle = edge; ctx.strokeStyle = OUT; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(p[0], p[1] - h); ctx.lineTo(q[0], q[1] - h); ctx.lineTo(q[0], q[1] - h + 2); ctx.lineTo(p[0], p[1] - h + 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    // pickets with pointed tops
+    const n = Math.max(2, Math.round(len / 5.4));
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n, bx = p[0] + dx * f, by = p[1] + dy * f, w = 1.55, hgt = 12.5;
+      ctx.beginPath();
+      ctx.moveTo(bx - ux * w, by - uy * w); ctx.lineTo(bx + ux * w, by + uy * w);
+      ctx.lineTo(bx + ux * w, by + uy * w - hgt); ctx.lineTo(bx, by - hgt - 2.6); ctx.lineTo(bx - ux * w, by - uy * w - hgt);
+      ctx.closePath(); ctx.fillStyle = face; ctx.fill(); ctx.strokeStyle = OUT; ctx.lineWidth = 0.55; ctx.stroke();
+      // thin shaded edge for thickness
+      ctx.strokeStyle = edge; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(bx + ux * w + 0.5, by + uy * w); ctx.lineTo(bx + ux * w + 0.5, by + uy * w - hgt); ctx.stroke();
+    }
+  }
+  // posts where runs meet or end, with little caps
+  const posts = segs.length === 1 && !(xm || xp || ym || yp) ? [[x, y + 0.5], [x + 1, y + 0.5]] : [C];
+  for (const g of posts) {
+    const [px, py] = P(...g), h = 15;
+    ctx.fillStyle = '#D9D1C1'; ctx.fillRect(px - 2.4, py - h, 2.4, h);
+    ctx.fillStyle = '#FBF8F1'; ctx.fillRect(px, py - h, 2.4, h);
+    ctx.strokeStyle = OUT; ctx.lineWidth = 0.55; ctx.strokeRect(px - 2.4, py - h, 4.8, h);
+    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.moveTo(px - 3, py - h); ctx.lineTo(px, py - h - 2.4); ctx.lineTo(px + 3, py - h); ctx.lineTo(px, py - h + 1.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawDecor(o, b, t) {
   const [cx, cy] = P(o.x + b.w / 2, o.y + b.h / 2);
   switch (o.t) {
@@ -501,13 +710,7 @@ function drawDecor(o, b, t) {
     }
     case 'hedge': drawBoxPlain(o.x + 0.1, o.y + 0.1, 0.8, 0.8, 14, '#3E7D2E'); break;
     case 'bench': drawBoxPlain(o.x + 0.25, o.y + 0.35, 0.5, 0.3, 7, '#8E5B2E'); break;
-    case 'fence': {
-      const a = P(o.x, o.y + 0.5), c = P(o.x + 1, o.y + 0.5); ctx.strokeStyle = '#F2EBDD'; ctx.lineWidth = 2.5;
-      if (xmas) { drawFenceRun(a, c, 3, true); garland(a, c, 3, o.id, t); break; }   // rustic and snow-capped, so it shows up against the snow
-      for (const hgt of [5, 11]) { ctx.beginPath(); ctx.moveTo(a[0], a[1] - hgt); ctx.lineTo(c[0], c[1] - hgt); ctx.stroke(); }
-      for (let k = 0; k <= 3; k++) { const x = a[0] + (c[0] - a[0]) * k / 3, y = a[1] + (c[1] - a[1]) * k / 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 15); ctx.stroke(); }
-      break;
-    }
+    case 'fence': drawPicketFence(o); if (xmas) { const a = P(o.x, o.y + 0.5), c = P(o.x + 1, o.y + 0.5); garland(a, c, 3, o.id, t); } break;
     case 'lamp': {
       ctx.strokeStyle = '#2F3E46'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - 34); ctx.stroke();
       const glow = 0.75 + Math.sin(t / 500 + o.id) * 0.2;
@@ -633,6 +836,9 @@ function drawStatus(o, b, t) {
   } else if (b.kind === 'house') {
     const due = rentDue(o);
     if (due > 0) bubble(x, y, 'coin', { count: due, t, seed });
+  } else if (b.kind === 'hive') {
+    const n = honeyDue(o);
+    if (n > 0) bubble(x, y + 6, 'honey', { count: n, t, seed });
   } else if (b.kind === 'station') {
     const st = trainState(o);
     if (st.status === 'here') { const all = st.train.crates.every(c => c.filled); bubble(x, y, all ? 'ribbon' : 'crate', { mode: all ? 'ready' : 'need', t, seed }); }
@@ -642,7 +848,7 @@ function drawStatus(o, b, t) {
 // ---------- main draw ----------
 let drawList = [];
 // ---------- ambient life: chimney smoke, sparkling water, ducks, butterflies, birds ----------
-const SMOKE = { cottage: [0.18, 0.86], farmhouse: [0.2, 0.88], townhouse: [0.12, 0.9], manor: [0.22, 0.86], bakery: [0.16, 0.9], kitchen: [0.18, 0.88], cafe: [0.15, 0.88], workshop: [0.2, 0.86], schoolhouse: [0.05, 0.9] };
+const SMOKE = { ciderPress: [0.24, 0.94], honeyHouse: [0.27, 0.9], cottage: [0.18, 0.86], farmhouse: [0.2, 0.88], townhouse: [0.12, 0.9], manor: [0.22, 0.86], bakery: [0.16, 0.9], kitchen: [0.18, 0.88], cafe: [0.15, 0.88], workshop: [0.2, 0.86], schoolhouse: [0.05, 0.9] };
 function spriteBox(o) {   // where an isometric building's picture sits: centre x, bottom y, width, height
   const b = BUILD[o.t], cfg = SPRITE_CFG[o.t], im = cfg && spr(o.t); if (!im) return null;
   const [cx] = P(o.x + b.w / 2, o.y + b.h / 2), by = P(o.x + b.w, o.y + b.h)[1] + 3, w = footW(b) * cfg.k;
@@ -814,7 +1020,7 @@ function drawLighting(pt, tall) {
       if (o.t === 'lamp') { [gx, gy] = P(o.x + 0.5, o.y + 0.5); gy -= 36; r = 46; a = 0.5; }
       else if (o.t === 'xmasTree') { [gx, gy] = P(o.x + 1, o.y + 1); gy -= 46; r = 120; a = 0.42; }
       else if (o.t === 'xlantern' || o.t === 'sapling' || o.t === 'gingerbread') { [gx, gy] = P(o.x + 0.5, o.y + 0.5); gy -= 14; r = 40; a = 0.42; }
-      else if (['house', 'producer', 'civic', 'station', 'storage'].includes(b.kind)) { [gx, gy] = P(o.x + b.w / 2 + 0.3, o.y + b.h / 2 + 0.3); gy -= 14; r = footW(b) * 0.42; a = 0.28; }
+      else if (['house', 'producer', 'civic', 'station', 'storage', 'fishing'].includes(b.kind)) { [gx, gy] = P(o.x + b.w / 2 + 0.3, o.y + b.h / 2 + 0.3); gy -= 14; r = footW(b) * 0.42; a = 0.28; }
       else continue;
       const flick = 0.92 + Math.sin(pt / 170 + o.id * 3) * 0.05;
       const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, r);
@@ -824,7 +1030,7 @@ function drawLighting(pt, tall) {
     if (xmas) {
       ctx.imageSmoothingQuality = 'low';
       for (const o of tall) twinkle(o, pt, glow);
-      for (const [cx, by, w, h, id] of nightTrees) stampGlows(TREE_PTS[id & 3], cx, by, w, h, false, 12, id, pt, glow);
+      for (const n of nightTrees) glowTree(n, pt, glow);
       for (let i = 0; i < nightBulbs.length; i += 4) { ctx.globalAlpha = glow * (0.3 + nightBulbs[i + 3] * 0.7); ctx.drawImage(glowImg(nightBulbs[i + 2]), nightBulbs[i] - 6, nightBulbs[i + 1] - 6, 12, 12); }
       ctx.globalAlpha = 1;
     }
@@ -866,11 +1072,22 @@ const DECALS = ['buttercup', 'violet', 'clover', 'pebbles', 'mushroom', 'dirt', 
 const WINTER_OK = new Set(['pebbles', 'log', 'shrub', 'dirt']);
 let gridAt = () => null;
 function drawDecals(vis, se) {
+  // cattails along the riverbank
+  const rd = spr('dc-reeds');
+  if (rd && se.name !== 'Winter') for (const k of waterAt) {
+    const wx = Math.floor(k / 1000), wy = k % 1000;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const gx = wx + dx, gy = wy + dy; if (isWater(gx, gy) || gridAt(gx, gy) || hash(gx * 53 + gy * 19) > 0.45) continue;
+      const [cx, cy] = P(gx + 0.5 - dx * 0.3, gy + 0.5 - dy * 0.3); if (!vis(cx, cy)) continue;
+      drawSprite(rd, cx, cy + 6, 26 + hash(gx + gy) * 10, hash(gy * 7 + gx) < 0.5, true);
+    }
+  }
   for (let gy = 1; gy < MAP - 1; gy++) for (let gx = 1; gx < MAP - 1; gx++) {
     const h = hash(gx * 131 + gy * 977); if (h > 0.13) continue;
     const name = DECALS[Math.floor(hash(gx * 7 + gy * 3 + 5) * DECALS.length)];
     if (se.name === 'Winter' && !WINTER_OK.has(name) || xmas && name === 'dirt') continue;
     if (gridAt(gx, gy)) continue;
+    if (isWater(gx + 1, gy) || isWater(gx - 1, gy) || isWater(gx, gy + 1) || isWater(gx, gy - 1)) continue;   // the bank gets reeds instead
     const ox = hash(gx + gy * 31) * 0.5 + 0.25, oy = hash(gx * 17 + gy) * 0.5 + 0.25;
     const [cx, cy] = P(gx + ox, gy + oy); if (!vis(cx, cy)) continue;
     const im = spr('dc-' + name); if (!im) continue;
@@ -893,6 +1110,7 @@ function groundPaths() {
 export function draw() {
   const t = now(), pt = performance.now();
   if (xmas !== isHoliday()) { xmas = isHoliday(); loadSprites(); }   // midnight on December 1 or January 2
+  indexRoads();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const se = season();
   ctx.fillStyle = se.bg; ctx.fillRect(0, 0, W, H);
@@ -949,7 +1167,8 @@ export function draw() {
     return (a.x + A.w / 2 + a.y + A.h / 2) - (b.x + B.w / 2 + b.y + B.h / 2) || a.x - b.x;
   });
   updateCats(pt);
-  for (const o of flat) BUILD[o.t].kind === 'field' ? drawField(o, t) : drawPath(o);
+  drawRiver(pt, vis);
+  for (const o of flat) { const k = BUILD[o.t].kind; if (k === 'water') continue; k === 'field' ? drawField(o, t) : drawPath(o); }
   if (g) drawGhostFootprint(g);
   // draw tall objects, cats, and townsfolk in depth order
   updatePeople(pt);
@@ -970,6 +1189,8 @@ export function draw() {
     drawObj({ ...g.proto, x: g.x, y: g.y }, t);
     ctx.restore();
   }
+  drawLandForSale(pt);
+  drawLandSigns(pt);
   drawLife(pt, tall, vis);
   drawLighting(pt, tall);
   for (const o of tall) drawStatus(o, BUILD[o.t], t);
@@ -1017,7 +1238,7 @@ function drawObj(o, t) {
   const cfg = SPRITE_CFG[o.t], sp = cfg && spr(o.t);
   if (sp) {
     const [cx] = P(o.x + b.w / 2, o.y + b.h / 2), by = P(o.x + b.w, o.y + b.h)[1];
-    const lot = b.kind !== 'decor';
+    const lot = b.kind !== 'decor' && b.kind !== 'hive';
     if (lot) drawLot(o, b);
     const land = landSquash(o);
     if (land) { ctx.save(); ctx.translate(cx, by); ctx.scale(1 + land, 1 - land); ctx.translate(-cx, -by); }
@@ -1029,6 +1250,7 @@ function drawObj(o, t) {
       if (land) ctx.restore();
       buildFx(o, b, cx, by, sh);
     } else { drawSprite(sp, cx, by + 4 + (cfg.dy || 0), footW(b) * cfg.k, !!o.flip, lot); if (land) ctx.restore(); }
+    if (b.kind === 'hive' && !xmas) drawBees(o, t);   // (the bees are snug indoors at Christmas)
     landDust(o, b, cx, by);
     if (b.kind === 'station') drawTrain(o, b, t);
     if ((o.lvl || 1) > 1) drawLevelBadge(o, b);
@@ -1037,6 +1259,10 @@ function drawObj(o, t) {
   switch (b.kind) {
     case 'field': return drawField(o, t);
     case 'path': return drawPath(o);
+    case 'water': return;
+    case 'hive': { const [cx, cy] = P(o.x + 0.5, o.y + 0.5); emoji('🐝', cx, cy - 10, 18); return; }
+    case 'fishing': drawBox(o.x, o.y, b.w, b.h, b.hgt || 28, b.wall, b.roof, 16, b.icon); return;
+    case 'orchard': return drawOrchard(o, t);
     case 'obstacle': return o.t === 'tree' ? drawTree(o, t) : drawRock(o);
     case 'pen': return drawPen(o, b, t);
     case 'decor': return drawDecor(o, b, t);
@@ -1475,6 +1701,13 @@ export function hit(sx, sy) {
     if (isFlat(o)) continue;
     const inFoot = tx >= o.x && tx < o.x + b.w && ty >= o.y && ty < o.y + b.h;
     if (inFoot) return o;
+    if (b.w === 1 && b.h === 1) {
+      // single-square things (trees, hives, lamps): only their own canopy counts, so a dense orchard row
+      // doesn't swallow taps meant for the tree behind
+      const [cx, cy] = P(o.x + 0.5, o.y + 0.5);
+      if (Math.abs(wx - cx) < 14 && wy < cy - 14 && wy > cy - heightOf(o)) return o;
+      continue;
+    }
     const left = P(o.x, o.y + b.h)[0], right = P(o.x + b.w, o.y)[0];
     const top = P(o.x, o.y)[1] - heightOf(o), bottom = P(o.x + b.w / 2, o.y + b.h / 2)[1] + 2;
     const shrink = b.kind === 'obstacle' ? 10 : 4;
@@ -1537,9 +1770,25 @@ function bulb(x, y, i, t) {
 const litTree = o => hash(o.id * 31 + 7) < 0.34;
 const TREE_PTS = [0, 1, 2, 3].map(v => Array.from({ length: 12 }, (_, i) => { const k = i / 12, a = k * 15 + v * 1.7; return [0.5 + Math.sin(a) * 0.36 * (1 - k * 0.85), 0.74 - k * 0.6 + Math.cos(a) * 0.02, i + v & 3]; }));
 let nightTrees = [];
-function treeLights(cx, by, w, h, id) {
-  for (const [fx, fy, c] of TREE_PTS[id & 3]) { ctx.fillStyle = COL[c]; ctx.beginPath(); ctx.arc(cx + (fx - 0.5) * w, by - h * (1 - fy), 1.5, 0, 7); ctx.fill(); }
-  nightTrees.push([cx, by, w, h, id]);
+// Each lit tree is one ready-made picture (tree + bulbs), plus two ready-made glow pictures that fade in turn after dark.
+// With hundreds of trees on the map that is far quicker than drawing every bulb.
+const _lit = [];
+function litPictures(v, tim) {
+  if (_lit[v]) return _lit[v];
+  const w = tim.naturalWidth, h = tim.naturalHeight, u = w / 50;
+  const make = fn => { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d')); const im = new Image(); im.src = c.toDataURL(); return im; };
+  const glows = p => make(x => { x.globalCompositeOperation = 'lighter'; TREE_PTS[v].forEach(([fx, fy, c], i) => { if (i % 2 === p) x.drawImage(glowImg(c), (fx * w) - 7 * u, (fy * h) - 7 * u, 14 * u, 14 * u); }); });
+  if (![0, 1, 2, 3].every(c => glowImg(c).complete)) return null;   // the glows are still being made; next frame
+  return (_lit[v] = { tree: make(x => { x.drawImage(tim, 0, 0); for (const [fx, fy, c] of TREE_PTS[v]) { x.fillStyle = COL[c]; x.beginPath(); x.arc(fx * w, fy * h, 1.5 * u, 0, 7); x.fill(); } }), glow: [glows(0), glows(1)] });
+}
+function drawLitTree(tim, cx, by, w, id) {
+  const L = litPictures(id & 3, tim), h = w * tim.naturalHeight / tim.naturalWidth, ok = L && L.tree.complete && L.tree.naturalWidth;
+  drawSprite(ok ? L.tree : tim, cx, by, w, false);
+  if (ok) nightTrees.push([cx, by, w, h, id]);
+}
+function glowTree([cx, by, w, h, id], pt, glow) {
+  const L = _lit[id & 3]; if (!L) return;
+  for (let p = 0; p < 2; p++) { ctx.globalAlpha = glow * (0.62 + 0.38 * Math.sin(pt / 420 + id + p * 3.1)); ctx.drawImage(L.glow[p], cx - w / 2, by - h, w, h); }
 }
 // a swag of lights along a fence
 function garland(p1, p2, n, id, t) {
@@ -1550,13 +1799,16 @@ function garland(p1, p2, n, id, t) {
 }
 // thick, slow snow in three sizes; the blue edge keeps it visible against the white ground
 function drawSnow(pt) {
-  const n = Math.min(150, Math.round(W * H / 6500));
+  const n = Math.min(150, Math.round(W * H / 6500)), shade = new Path2D(), small = new Path2D(), large = new Path2D();
+  const dot = (p, x, y, r) => { p.moveTo(x + r, y); p.arc(x, y, r, 0, 7); };
   for (let i = 0; i < n; i++) {
     const r1 = hash(i * 7 + 1), r2 = hash(i * 13 + 5), big = i % 9 === 0, r = big ? 3.6 + r1 * 1.6 : 1.2 + r1 * 1.9, sp = big ? 46 + r2 * 20 : 18 + r2 * 26;
     const y = ((r1 * H + pt / 1000 * sp) % (H + 20)) - 10, x = (r2 * (W + 60) + Math.sin(pt / 1600 + i) * 26 + pt / 1000 * 5) % (W + 60) - 30;
-    ctx.fillStyle = 'rgba(120,155,205,.28)'; ctx.beginPath(); ctx.arc(x + 0.7, y + 0.9, r, 0, 7); ctx.fill();
-    ctx.fillStyle = `rgba(255,255,255,${big ? 0.8 : 0.95})`; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    dot(shade, x + 0.7, y + 0.9, r); dot(big ? large : small, x, y, r);
   }
+  ctx.fillStyle = 'rgba(120,155,205,.28)'; ctx.fill(shade);
+  ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill(small);
+  ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(large);
 }
 // Santa's sleigh crosses the sky soon after you arrive and every minute and a half after that; fireworks on New Year's
 const SANTA_EVERY = 90000, SANTA_TIME = 15000;

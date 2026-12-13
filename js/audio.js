@@ -150,6 +150,7 @@ export const sfx = {
   baa()     { if (!ok() || throttle('animal', 400)) return; const t = T(); const o = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(), f = ctx.createBiquadFilter();
               o.type = 'sawtooth'; o.frequency.value = 300; lfo.frequency.value = 22; lg.gain.value = 25; lfo.connect(lg); lg.connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 2;
               o.connect(f); f.connect(g); g.connect(sfxBus); env(g, t, 0.04, 0.18, 0.5); o.start(t); lfo.start(t); o.stop(t + 0.6); lfo.stop(t + 0.6); },
+  oink()    { if (!ok() || throttle('animal', 400)) return; const t = T(); [0, 0.16].forEach(d => { tone(230, t + d, { type: 'sawtooth', dur: 0.12, vol: 0.07, slideTo: 150, filter: 900 }); noise(t + d, { dur: 0.1, vol: 0.05, type: 'lowpass', freq: 600 }); }); },
   // sleigh bells, for Santa passing over
   jingle()  { if (!ok() || throttle('jingle', 900)) return; const t = T(); for (let i = 0; i < 12; i++) { const s = t + i * 0.17; noise(s, { dur: 0.07, vol: 0.035, type: 'highpass', freq: 7000 }); bell(96 + (i % 2) * 3, s, 0.022); bell(103, s + 0.01, 0.014); } },
   // the cats
