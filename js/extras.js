@@ -48,7 +48,7 @@ export function fair() {
   if (!S.fair || S.fair.key !== k) S.fair = { key: k, n: 0, got: 0 };
   return S.fair;
 }
-export const fairName = () => ({ Spring: 'Spring Blossom Fair', Summer: 'Summer Harvest Fair', Fall: 'Autumn Pumpkin Fair', Winter: 'Winter Lantern Fair' })[G.season().name] || 'Seasonal Fair';
+export const fairName = () => G.season().holiday ? 'Christmas Market' : ({ Spring: 'Spring Blossom Fair', Summer: 'Summer Harvest Fair', Fall: 'Autumn Pumpkin Fair', Winter: 'Winter Lantern Fair' })[G.season().name] || 'Seasonal Fair';
 // called after an order is delivered: count the in-season units in it
 export function fairCount(items) {
   if (G.S.level < 6) return 0;

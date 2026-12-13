@@ -3,6 +3,8 @@
 import { CROPS, CROP_YIELD, ANIMALS, RECIPES, BUILD, VALUE, MAP, MATS, DECOR_CHARM_CAP, xpFor, MASTERY, MAX_BLVL, upgradeCost, NO_ORDER,
          SEASONS, SEASON_MS, IN_SEASON_SPEED, IN_SEASON_BONUS, TRAIN } from './data.js';
 
+import { isHoliday, holidayEnds, HOLIDAY_CROPS } from './holiday.js';
+
 export let S = null;
 export const now = () => Date.now();
 export const hooks = { onLevel: null, onMastery: null, onStat: null };
@@ -10,8 +12,11 @@ export const hooks = { onLevel: null, onMastery: null, onStat: null };
 // ---------- Seasons: one real day each, changing at local midnight ----------
 const localT = t => t - new Date(t).getTimezoneOffset() * 60000;
 export const seasonIndex = (t = now()) => (S && S.debugSeason != null) ? S.debugSeason : Math.floor(localT(t) / SEASON_MS) % 4;
-export const season = () => SEASONS[seasonIndex()];
-export function seasonEndsAt() { const t = now(), lt = localT(t); return t + (SEASON_MS - (lt % SEASON_MS)); }
+// December 1 to January 1 is one long Christmas winter (see holiday.js)
+const XMAS_SEASON = { ...SEASONS[3], crops: HOLIDAY_CROPS, holiday: true };
+export const season = () => isHoliday() ? XMAS_SEASON : SEASONS[seasonIndex()];
+export function dayEndsAt() { const t = now(), lt = localT(t); return t + (SEASON_MS - (lt % SEASON_MS)); }
+export const seasonEndsAt = () => isHoliday() ? holidayEnds() : dayEndsAt();
 export const inSeason = c => season().crops.includes(c);
 // Overall pace: every crop, recipe and animal takes this many times its base time (1.25 = 20% slower).
 export const TIME_SCALE = globalThis.PA_TIME_SCALE ?? 1.25; // (overridable only by the balance simulator)
@@ -177,6 +182,7 @@ export function addXP(n) {
 export function buyBlock(t) {
   const b = BUILD[t];
   if (S.level < b.lvl) return `Unlocks at level ${b.lvl}`;
+  if (b.holiday && !isHoliday()) return 'Back next December';
   if (b.needs && !(S.flags && S.flags[b.needs])) return b.needsText || 'Blueprint needed';
   const n = count(t);
   if (n >= b.max(S.level)) return t === 'field' ? 'Level up for more fields' : 'You have the maximum';

@@ -192,6 +192,18 @@ export const BUILD = {
   fountain:{ name: 'Town Fountain', cat: 'Decor', kind: 'decor', w: 2, h: 2, lvl: 8,  cost: () => 500, mats: { stone: 12, gem: 1 }, max: one, charm: 8, icon: '⛲', needs: 'bp_fountain', needsText: 'Blueprint found in the Copper Hills' },
   windmill:{ name: 'Old Windmill',  cat: 'Decor', kind: 'decor', w: 2, h: 2, lvl: 11, cost: () => 700, mats: { planks: 10, iron: 3 }, max: one, charm: 8, icon: '🌬️', needs: 'bp_windmill', needsText: 'Blueprint found at Lantern Lake', wall: '#E9E2D0', roof: '#8E5B2E', hgt: 56 },
 
+  // Christmas decorations: in the shop all December; anything placed stays up for good
+  xmasTree:    { name: 'Christmas Tree',    cat: 'Christmas', holiday: true, kind: 'decor', w: 2, h: 2, lvl: 1, cost: n => n ? 250 : 0, max: () => 5, charm: 5, icon: '🎄' },
+  snowman:     { name: 'Snowman',           cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 25, max: inf, charm: 1, icon: '⛄' },
+  presents:    { name: 'Pile of Presents',  cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 20, max: inf, charm: 1, icon: '🎁' },
+  sapling:     { name: 'Little Lit Tree',   cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 25, max: inf, charm: 1, icon: '🌲' },
+  candyCanes:  { name: 'Candy Canes',       cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 15, max: inf, charm: 1, icon: '🍭' },
+  poinsettia:  { name: 'Poinsettia',        cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 15, max: inf, charm: 1, icon: '🌺' },
+  xlantern:    { name: 'Holly Lantern',     cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 20, max: inf, charm: 1, icon: '🏮' },
+  nutcracker:  { name: 'Nutcracker',        cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 35, max: inf, charm: 1, icon: '💂' },
+  gingerbread: { name: 'Gingerbread House', cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 60, max: inf, charm: 2, icon: '🏠' },
+  sleigh:      { name: "Santa's Sleigh",    cat: 'Christmas', holiday: true, kind: 'decor', w: 1, h: 1, lvl: 1, cost: () => 75, max: inf, charm: 2, icon: '🛷' },
+
   tree: { name: 'Tree', kind: 'obstacle', w: 1, h: 1, clear: 20, drop: 'wood',  icon: '🌳' },
   rock: { name: 'Rock', kind: 'obstacle', w: 1, h: 1, clear: 35, drop: 'stone', icon: '🪨' },
 };

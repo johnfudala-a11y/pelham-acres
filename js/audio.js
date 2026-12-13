@@ -1,6 +1,8 @@
 // Pelham Acres — all sound is synthesized live with the Web Audio API:
 // no audio files, works offline. iPad needs a first tap before sound can start.
 
+import { isHoliday } from './holiday.js';
+
 let ctx = null, master, sfxBus, musicBus, noiseBuf;
 const state = { music: true, sfx: true, started: false };
 
@@ -148,6 +150,8 @@ export const sfx = {
   baa()     { if (!ok() || throttle('animal', 400)) return; const t = T(); const o = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(), f = ctx.createBiquadFilter();
               o.type = 'sawtooth'; o.frequency.value = 300; lfo.frequency.value = 22; lg.gain.value = 25; lfo.connect(lg); lg.connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 2;
               o.connect(f); f.connect(g); g.connect(sfxBus); env(g, t, 0.04, 0.18, 0.5); o.start(t); lfo.start(t); o.stop(t + 0.6); lfo.stop(t + 0.6); },
+  // sleigh bells, for Santa passing over
+  jingle()  { if (!ok() || throttle('jingle', 900)) return; const t = T(); for (let i = 0; i < 12; i++) { const s = t + i * 0.17; noise(s, { dur: 0.07, vol: 0.035, type: 'highpass', freq: 7000 }); bell(96 + (i % 2) * 3, s, 0.022); bell(103, s + 0.01, 0.014); } },
   // the cats
   meow(big) { if (!ok() || throttle('meow', 250)) return; meow(T(), big); },
   purr()    { if (!ok()) return; const t = T(); const s = ctx.createBufferSource(); s.buffer = noiseBuf; const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
@@ -174,7 +178,7 @@ function ambience() {
       const base = 2200 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 4);
       for (let i = 0; i < n; i++) tone(base * (1 + (Math.random() - 0.5) * 0.25), t + i * 0.11, { type: 'sine', dur: 0.06, vol: 0.05, attack: 0.004, slideTo: base * (Math.random() < 0.5 ? 1.35 : 0.75), bus: ambBus });
     }
-  } else if (h >= 20.5 || h < 5) {
+  } else if ((h >= 20.5 || h < 5) && !isHoliday()) {   // (no crickets in the snow)
     for (let i = 0; i < 3; i++) {   // crickets: short pulsed chirps
       const s = ctx.createBufferSource(); s.buffer = noiseBuf; const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 4600; f.Q.value = 18;
       const g = ctx.createGain(); s.connect(f); f.connect(g); g.connect(ambBus);
@@ -216,7 +220,9 @@ const BPM = 82, BEAT = 60 / BPM;
 // Two daytime tracks take turns; a gentle lullaby plays in the evening and at night (device clock).
 // Tracks stream through <audio> elements (light on memory) routed into the music volume, and crossfade.
 // If they can't load (e.g. offline before they were ever downloaded), the generative tune below plays instead.
-const TRACKS = { day: ['music/day1.mp3', 'music/day2.mp3'], night: ['music/night.mp3'] };
+const EVERYDAY = { day: ['music/day1.mp3', 'music/day2.mp3'], night: ['music/night.mp3'] };
+const CHRISTMAS = { day: ['music/xmas-day.mp3', 'music/xmas-night.mp3'], night: ['music/xmas-night.mp3'] };
+const tracks = () => isHoliday() ? CHRISTMAS : EVERYDAY;
 const FADE = 3.5;
 let decks = [], live = -1, dayIdx = 0, recorded = true, songTimer = null, lastMode = null;
 const modeNow = () => { const h = new Date().getHours() + new Date().getMinutes() / 60; return h >= 6 && h < 19.75 ? 'day' : 'night'; };
@@ -240,13 +246,13 @@ function blessDecks() {
   blessed = true;
   decks.forEach((d, i) => {
     if (i === live) return;
-    if (!d.el.src) d.el.src = TRACKS.day[1];
+    if (!d.el.src) d.el.src = tracks().day[1];
     const p = d.el.play();
     const stop = () => { if (i !== live) d.el.pause(); };
     if (p && p.then) p.then(stop, () => { blessed = false; }); else stop();
   });
 }
-function nextSrc(mode) { if (mode === 'night') return TRACKS.night[0]; const s = TRACKS.day[dayIdx % TRACKS.day.length]; dayIdx++; return s; }
+function nextSrc(mode) { const T = tracks(); if (mode === 'night') return T.night[0]; const s = T.day[dayIdx % T.day.length]; dayIdx++; return s; }
 // fade the current track out and the next one in
 function playSong(mode) {
   if (!ctx || !recorded) return;

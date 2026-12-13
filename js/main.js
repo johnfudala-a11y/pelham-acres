@@ -7,9 +7,10 @@ import { PEOPLE, QUEST_BY_ID, CHAPTERS } from './story.js';
 import * as X from './expedition.js';
 import * as E from './extras.js';
 import * as C from './cloud.js';
-export const APP_VERSION = '0.34';
+import * as H from './holiday.js';
+export const APP_VERSION = '0.35';
 import { loadSprites, spriteProgress } from './render.js';
-import { cam, view, initRender, draw, centerOn, s2w, zoomAt, clampCam, hit, floater, screenSize, cats, setCatGrid, catGo, people, setPeople, setErrands, tileCenterScreen, penCheer } from './render.js';
+import { cam, view, initRender, draw, centerOn, s2w, zoomAt, clampCam, hit, floater, screenSize, cats, setCatGrid, catGo, people, setPeople, setErrands, tileCenterScreen, penCheer, santa } from './render.js';
 
 const $ = s => document.querySelector(s);
 const now = G.now;
@@ -17,12 +18,12 @@ const now = G.now;
 const em = id => ITEMS[id]?.icon || '❔';                       // plain-text emoji, for toasts and floaters
 const IMG = (src, fb, cls = 'ai') => `<img class="${cls}" src="${src}" alt="" draggable="false" onerror="this.replaceWith('${fb}')">`;
 const BUILD_SPR = new Set(['barn', 'feedMill', 'bakery', 'workshop', 'dairy', 'sugarMill', 'kitchen', 'loom', 'cafe', 'cottage', 'farmhouse', 'townhouse', 'manor',
-  'townHall', 'generalStore', 'schoolhouse', 'clockTower', 'bandstand', 'station', 'flowers', 'hedge', 'bench', 'lamp', 'pond', 'gazebo', 'fountain', 'windmill', 'coop', 'cowshed', 'sheepfold']);
+  'townHall', 'generalStore', 'schoolhouse', 'clockTower', 'bandstand', 'station', 'flowers', 'hedge', 'bench', 'lamp', 'pond', 'gazebo', 'fountain', 'windmill', 'coop', 'cowshed', 'sheepfold', ...Object.keys(BUILD).filter(k => BUILD[k].holiday)]);
 function art(id, cls) {
   if (CROPS[id]) return IMG(`sprites/crop-${id}.webp`, CROPS[id].icon, cls);
   if (PRODUCTS[id]) return IMG(`sprites/icon-${id}.webp`, PRODUCTS[id].icon, cls);
   if (ANIMALS[id]) return IMG(`sprites/${id}.webp`, ANIMALS[id].icon, cls);
-  if (BUILD[id]) return IMG(id === 'windmill' ? 'sprites/windmill-full.webp' : BUILD_SPR.has(id) ? `sprites/${id}.webp` : `sprites/icon-${id}.webp`, BUILD[id].icon, cls);
+  if (BUILD[id]) return IMG(id === 'windmill' ? 'sprites/windmill-full.webp' : BUILD_SPR.has(id) ? `sprites/${H.isHoliday() && H.X_SPRITES.has(id) ? 'x-' : ''}${id}.webp` : `sprites/icon-${id}.webp`, BUILD[id].icon, cls);
   return ITEMS[id]?.icon || '❔';
 }
 const ic = id => art(id);
@@ -71,7 +72,7 @@ function rollNumber(sel, to) {
   if (st.v === to) { el.textContent = fmtN(to); return; }
   const from = st.v, t0 = performance.now(), dur = Math.min(900, 250 + Math.abs(to - from) * 4);
   cancelAnimationFrame(st.raf);
-  const step = now2 => { const k = Math.min(1, (now2 - t0) / dur), e = 1 - (1 - k) ** 3; st.v = Math.round(from + (to - from) * e); el.textContent = fmtN(st.v); if (k < 1) st.raf = requestAnimationFrame(step); else st.v = to; };
+  const step = now2 => { const k = Math.max(0, Math.min(1, (now2 - t0) / dur)), e = 1 - (1 - k) ** 3; st.v = Math.round(from + (to - from) * e); el.textContent = fmtN(st.v); if (k < 1) st.raf = requestAnimationFrame(step); else st.v = to; };
   st.raf = requestAnimationFrame(step);
 }
 function confetti() {
@@ -261,8 +262,12 @@ function refreshHud() {
   $('#store').textContent = `${used}/${cap}`;
   $('#storePill').classList.toggle('full', used >= cap);
   const r = G.readyOrders(); const b = $('#ordBadge'); b.hidden = !r; b.textContent = r;
-  const se = G.season();
-  setHTML($('#seasonPill'), `${ui(se.name.toLowerCase(), se.icon)} ${se.name} <small>${fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '')}</small>`);
+  const se = G.season(), xm = !!se.holiday;
+  document.documentElement.classList.toggle('xmas', xm);
+  const gifts = xm ? H.doorsReady(xmasState().open) : 0;
+  $('#giftBtn').hidden = !xm || inTutorial(); $('#giftBadge').hidden = !gifts; $('#giftBadge').textContent = gifts;
+  if (xm) { const [a, b2] = H.holidayLabel(); setHTML($('#seasonPill'), `${xpic('xmasTree', '🎄', 'ui')} ${a}${b2 ? ` <small>${b2}</small>` : ''}`); }
+  else setHTML($('#seasonPill'), `${ui(se.name.toLowerCase(), se.icon)} ${se.name} <small>${fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '')}</small>`);
 }
 
 // ---------- top bar: tap an icon for a little description box ----------
@@ -289,7 +294,14 @@ function hudTipHtml(k) {
         <p class="sub">Crops and goods take space; wood, stone, tools and building supplies don't. Sell extras or upgrade the barn for +30 space.</p>
         <button class="btn sm" data-tip="barn">Open the Barn</button>`;
     }
-    case 'seasonPill': {
+    case 'seasonPill': if (se.holiday) {
+      const d = Math.ceil((H.holidayEnds() - now()) / 864e5);
+      return `<h4>${xpic('xmasTree', '🎄', 'ui')} Christmas in Pelham Acres</h4>
+        <p>It's winter for the whole holiday season. The snow stays until <b>January 2</b> (${d} more day${d === 1 ? '' : 's'}), and then the everyday seasons come back.</p>
+        <b>In season for the holidays</b><div class="tipchips">${se.crops.map(c => `<span class="chip">${art(c)} ${CROPS[c].name}</span>`).join('')}</div>
+        <p class="sub">In-season crops grow 25% faster, pay more in orders, and count toward the ${E.fairName()}.</p>
+        <button class="btn sm" data-tip="gifts">Gift calendar</button> <button class="btn sm" data-tip="xshop">Decorations</button>${S.level >= 6 ? ' <button class="btn sm" data-tip="fair">The Market</button>' : ''}`;
+    } else {
       const left = fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '');
       return `<h4>${ui(se.name.toLowerCase(), se.icon)} ${se.name}</h4>
         <p>Each season lasts one day. <b>${left}</b> until the next one.</p>
@@ -317,6 +329,8 @@ $('#hudTip').addEventListener('click', e => {
   const b = e.target.closest('[data-tip]'); if (!b) return;
   $('#hudTip').hidden = true; tipFor = null;
   if (b.dataset.tip === 'barn') { openSheet('Barn', barnSheet); $('#sheetTitle').dataset.k = 'barn'; }
+  else if (b.dataset.tip === 'gifts') openGifts();
+  else if (b.dataset.tip === 'xshop') { shopTab = 'Christmas'; openSheet('Build', shopSheet); $('#sheetTitle').dataset.k = 'shop'; }
   else { questTab = 'fair'; openSheet('Quests', questsSheet); $('#sheetTitle').dataset.k = 'quests'; }
 });
 // While a description box is open, the next tap anywhere outside it only closes it: the tap is swallowed,
@@ -398,6 +412,7 @@ function confirmPlace() {
   }
   const block = G.buyBlock(g.t);
   if (block) { sfx.error(); toast(block); return; }
+  const gift = g.t === 'xmasTree' && !G.count(g.t);
   G.pay(g.t);
   sfx.build(); setTimeout(() => sfx.thunk(), 60); haptic(true);
   const o = G.addObj(g.t, g.x, g.y);
@@ -407,7 +422,7 @@ function confirmPlace() {
   G.addXP(BUILD[g.t].kind === 'path' ? 0 : 1);
   refreshHud();
   const b = BUILD[g.t];
-  if (['field', 'path', 'decor'].includes(b.kind) && !G.buyBlock(g.t)) {
+  if (['field', 'path', 'decor'].includes(b.kind) && !gift && !G.buyBlock(g.t)) {   // (after the free Christmas tree, stop: the next one costs coins)
     const spot = nearestFree(g.t, g.x + 1, g.y); if (spot) { g.x = spot.x; g.y = spot.y; updateGhost(); return; }
   }
   cancelPlace();
@@ -423,6 +438,9 @@ function landFx(o) {
 function act(el) {
   const d = el.dataset, o = sheetObj;
   switch (d.act) {
+    case 'xdoor': openDoor(+d.n); return;
+    case 'openGifts': closeModal(); openGifts(); return;
+    case 'freeTree': closeModal(); closeSheet(); startPlacing('xmasTree'); return;
     case 'closeModal': closeModal(); setTimeout(showLevelUps, 200); break;
     case 'collectAll': collectAll(); return;
     case 'where': goTo(guideForItem(d.id, 'Make'), nm(d.id)); return;
@@ -640,7 +658,7 @@ function petCat(c) {
     c.zoomUntil = performance.now() + 1500 + 4500; c.pause = 0;
     setTimeout(() => catGo(c, true), 1500);
     sfx.zoomies();
-    if (!ready) { floater(c.x, c.y, '⚡ zoom!', '#FFFFFF'); toast('Milo is far too busy chasing a butterfly 🦋'); return; }
+    if (!ready) { floater(c.x, c.y, '⚡ zoom!', '#FFFFFF'); toast(H.isHoliday() ? 'Milo is far too busy catching snowflakes ❄️' : 'Milo is far too busy chasing a butterfly 🦋'); return; }
     S.pets.milo = now();
     G.stat('pet'); G.stat('pet:milo');
     const finds = Object.keys(CROPS).filter(k => CROPS[k].lvl <= S.level).concat(['wood', 'wood', 'stone']);
@@ -832,6 +850,7 @@ function infoSheet(o) {
   if (b.kind === 'civic') html += `<p>A proud landmark of ${G.S.town}. Adds <b>+${b.charm} charm</b>.</p>`;
   if (b.kind === 'decor') html += `<p>${b.charm ? `Adds +${b.charm} charm (decorations count up to ${DECOR_CHARM_CAP}).` : 'Purely for looks.'}</p>`;
   if (b.kind === 'path') html += '<p>A tidy cobblestone path.</p>';
+  if (o.t === 'xmasTree' && H.isHoliday()) html += '<button class="btn gold wide" data-act="openGifts">Open the gift calendar</button>';
   html += `<p class="sub">Town charm: <b>${G.charm()}</b> → orders pay <b>+${G.charm()}%</b> coins.</p>${moveBtn(o)}`;
   return html;
 }
@@ -876,10 +895,12 @@ function shopInfo(k) {
   const st = locked ? 'locked' : n >= mx ? 'owned' : G.buyBlock(k) ? 'short' : 'buy';
   return { b, n, mx, noBp, st, isNew: !locked && n === 0 };
 }
-const SHOP_ICON = { Farm: 'field', Animals: 'coop', Production: 'bakery', Town: 'cottage', Decor: 'flowers' };
+const SHOP_ICON = { Farm: 'field', Animals: 'coop', Production: 'bakery', Town: 'cottage', Decor: 'flowers', Christmas: 'xmasTree' };
 function shopSheet() {
-  const keys = Object.keys(BUILD).filter(k => BUILD[k].cat);
-  const tabs = SHOP_CATS.map(c => {
+  const cats2 = H.isHoliday() ? ['Christmas', ...SHOP_CATS] : SHOP_CATS;
+  if (!cats2.includes(shopTab)) shopTab = 'Farm';
+  const keys = Object.keys(BUILD).filter(k => cats2.includes(BUILD[k].cat));
+  const tabs = cats2.map(c => {
     const ready = keys.filter(k => BUILD[k].cat === c && shopInfo(k).st === 'buy').length;
     return `<button class="tab ${c === shopTab ? 'on' : ''}" data-act="tab" data-tab="${c}">${art(SHOP_ICON[c], 'ti')}<span>${c}</span>${ready ? `<i class="tcount">${ready}</i>` : ''}</button>`;
   }).join('');
@@ -893,7 +914,7 @@ function shopSheet() {
     return `<div class="card ${st}">${isNew && st !== 'owned' ? '<span class="ribbon">New</span>' : ''}
       <div class="big">${art(k)}</div><div class="nm">${b.name}</div><div class="meta">${what(b)}</div>
       ${st === 'owned' ? `<div class="meta okline">✔ Built${mx > 1 && mx < Infinity ? ` ${n}/${mx}` : ''}</div>` :
-      `<div class="row reqs"><span class="req ${G.S.coins >= cost ? 'ok' : 'no'}">🪙 ${fmtN(cost)}</span>${b.mats ? reqs(b.mats) : ''}</div>
+      `<div class="row reqs">${cost ? `<span class="req ${G.S.coins >= cost ? 'ok' : 'no'}">🪙 ${fmtN(cost)}</span>` : '<span class="req ok">🎁 Free, our gift to you</span>'}${b.mats ? reqs(b.mats) : ''}</div>
        ${mx < Infinity && mx > 1 ? `<div class="meta">${n}/${mx} built</div>` : ''}
        <button class="btn sm ${st === 'buy' ? '' : 'off'}" data-act="buy" data-t="${k}">Build</button>`}</div>`;
   };
@@ -1231,11 +1252,11 @@ function fairHtml() {
     return `<div class="tier ${got ? 'got' : ready ? 'ready' : ''}" style="left:${n / max * 100}%">${IMG('sprites/icon-ribbon.webp', '🎀', 'tr')}<b>${n}</b></div>`;
   }).join('');
   const claim = E.fairClaimable() ? `<div class="tierclaim">${rewardLine(E.fairPrize(f.got))}<button class="btn gold sm" data-act="claimFair">Claim prize ${f.got + 1}</button></div>` : '';
-  return `<div class="fairhead">${ui(se.name.toLowerCase(), se.icon).replace('class="ui"', 'class="bigimg sm"')}<div><div class="qkind">This season</div><h3 style="margin:2px 0">${E.fairName()}</h3>
-      <div class="sub" style="margin:0">Ends in ${fmtT(G.seasonEndsAt() - now()).replace(/ \d+s$/, '')}</div></div></div>
+  return `<div class="fairhead">${ui(se.name.toLowerCase(), se.icon).replace('class="ui"', 'class="bigimg sm"')}<div><div class="qkind">${se.holiday ? 'Every day this Christmas' : 'This season'}</div><h3 style="margin:2px 0">${E.fairName()}</h3>
+      <div class="sub" style="margin:0">${se.holiday ? 'Fresh prizes' : 'Ends'} in ${fmtT(G.dayEndsAt() - now()).replace(/ \d+s$/, '')}</div></div></div>
     <p>Deliver <b>in-season</b> goods in orders to fill the ribbon track. In season now: ${se.crops.map(c => `<span class="chip">${art(c)} ${CROPS[c].name}</span>`).join(' ')}</p>
     <div class="track"><div class="fill" style="width:${Math.min(100, f.n / max * 100)}%"></div>${tiers}</div>${claim}
-    <p class="sub" style="text-align:center">${f.n} in-season goods delivered${f.got >= E.FAIR_TIERS.length ? ' · all prizes won this season!' : ''}</p>
+    <p class="sub" style="text-align:center">${f.n} in-season goods delivered${f.got >= E.FAIR_TIERS.length ? ` · all prizes won ${se.holiday ? 'today' : 'this season'}!` : ''}</p>
     <div class="tierlist">${E.FAIR_TIERS.map((n, i) => `<div class="row"><b style="width:60px">Prize ${i + 1}</b><span class="sub" style="margin:0;width:70px">${n} goods</span>${rewardLine(E.fairPrize(i))}${i < f.got ? ' ✔' : ''}</div>`).join('')}</div>`;
 }
 function albumHtml() {
@@ -1290,6 +1311,7 @@ function talkTo(person) {
   if (act) return questIntro(act);
   sfx.tap();
   const lines = ['Lovely day for it, isn\'t it?', 'The town looks better every day, thanks to you.', `Have you met Ollie? Biggest cat I've ever seen.`, 'Milo zoomed past me three times this morning!', 'Keep up the good work, farmer!'];
+  if (H.isHoliday()) lines.splice(0, lines.length, ...H.HOLIDAY_LINES);
   modal(`${talkHead(person.id, def.blurb)}
     <div class="say">${lines[Math.floor(Math.random() * lines.length)]}</div><button class="btn wide" data-act="closeModal">Bye for now</button>`);
 }
@@ -1570,6 +1592,7 @@ document.addEventListener('dblclick', e => e.preventDefault());
 
 function onTap(sx, sy) {
   if (view.ghost) return;
+  if (!view.plantCrop && santa.on && Math.abs(sx - santa.x) < santa.w / 2 && Math.abs(sy - santa.y) < santa.h / 2) return waveAtSanta(sx, sy);
   const o = hit(sx, sy);
   if (view.plantCrop) {
     if (o && o.t === 'field' && !o.crop) { tryPlant(o); refreshHud(); return; }
@@ -1685,12 +1708,69 @@ function showRecap(T) {
   if (T.build) rows.push(line(ui('hammer', '🔨'), `Built <b>${pl(T.build, 'new thing')}</b>`));
   if (T.coins) rows.push(line(ui('coin', ''), `Earned <b>${fmtN(T.coins)} coins</b>`));
   const close = ['Ollie has already claimed the warmest spot by the stove.', 'Milo is finally, finally sitting still.', 'The crickets are tuning up for the evening.', 'The lamps are coming on all over town.'];
+  if (H.isHoliday()) close[2] = 'Snow is falling softly on the rooftops.';
   sfx.open();
-  modal(`<div class="recapart"><img src="icons/share.jpg" alt=""></div><h2>Today on the farm</h2>
+  modal(`<div class="recapart"><img src="icons/${H.isHoliday() ? 'share-xmas' : 'share'}.jpg" alt=""></div><h2>Today on the farm</h2>
     <div class="awaylist recap">${rows.join('')}</div>
     <p class="sub">${close[new Date().getDate() % close.length]} Pelham Acres had a good day.</p>
     <button class="btn wide" data-act="closeModal">Goodnight, Pelham Acres</button>`);
 }
+// ---------- Christmas: welcome card, gift calendar, waving at Santa ----------
+function xmasState() {   // kept in the save, one fresh calendar each December
+  const S = G.S, y = H.holidayYear();
+  if (!S.xmas || S.xmas.year !== y) S.xmas = { year: y, open: [] };
+  return S.xmas;
+}
+function xpic(n, fb = '🎁', cls = 'bigimg') { return IMG(`sprites/${n}.webp`, fb, cls); }
+function holidayHello() {
+  if (!H.isHoliday() || xmasState().hello || inTutorial() || !$('#modal').hidden || levelQueue.length || view.ghost || view.plantCrop || sheetFn || performance.now() < 4000) return;
+  xmasState().hello = true; G.save(); sfx.jingle(); confetti();
+  const tree = !G.count('xmasTree');
+  modal(`<div class="recapart"><img src="icons/share-xmas.jpg" alt=""></div><h2>Merry Christmas from Pelham Acres!</h2>
+    <p>The first real snow has fallen, and it's here to stay until <b>January 2</b>. The whole town has been decorating.</p>
+    <div class="awaylist"><div>${xpic('x-giftred', '🎁', 'ui')}<span>Open a present every day in the <b>gift calendar</b></span></div>
+      <div>${xpic('snowman', '⛄', 'ui')}<span>Find snowmen, sleighs and more under <b>Build → Christmas</b></span></div>
+      <div>${xpic('x-santahat', '🎅', 'ui')}<span>Keep an eye on the sky, and wave if you see someone</span></div></div>
+    ${tree ? '<button class="btn gold wide" data-act="freeTree">Put up my free Christmas tree</button><div style="height:8px"></div>' : ''}
+    <button class="btn ${tree ? 'alt ' : ''}wide" data-act="closeModal">Let me look around</button>`);
+}
+function openGifts() { openSheet('Gift Calendar', giftsSheet); $('#sheetTitle').dataset.k = 'gifts'; }
+$('#giftBtn').addEventListener('click', () => {
+  endPlant(); if (view.ghost) cancelPlace();
+  if (sheetFn && $('#sheetTitle').dataset.k === 'gifts') { closeSheet(); $('#sheetTitle').dataset.k = ''; return; }
+  openGifts();
+});
+function giftsSheet() {
+  if (!H.isHoliday()) return '<p>The gift calendar comes back next December.</p>';
+  const open = xmasState().open, ready = H.doorsReady(open);
+  const cells = Array.from({ length: H.DOOR_COUNT }, (_, i) => {
+    const n = i + 1, got = open.includes(n), can = H.doorReady(n, open), day = n === 26 ? 'Jan 1' : n;
+    return `<button class="xdoor ${got ? 'got' : can ? 'can' : 'wait'} ${n >= 25 ? 'big' : ''}" data-act="xdoor" data-n="${n}" aria-label="Door ${day}">${got ? xpic(H.door(n, 1).pic, '🎁', 'xpic') : xpic(n === 25 ? 'xmasTree' : n === 26 ? 'x-xstar' : n % 2 ? 'x-giftred' : 'x-giftgreen', '🎁', 'xpic')}<b>${day}</b></button>`;
+  }).join('');
+  return `<p class="sub">${ready ? `<b>${ready} present${ready > 1 ? 's' : ''} to open!</b> ` : 'All caught up. Come back tomorrow for another. '}One for every day until Christmas, and one for New Year's Day. Missed days stay open until January 2, so there's no rush.</p><div class="xcal">${cells}</div>`;
+}
+function openDoor(n) {
+  const st = xmasState(), S = G.S;
+  if (!H.isHoliday()) return;
+  if (st.open.includes(n)) { sfx.tap(); toast('You already opened this one'); return; }
+  if (!H.doorReady(n, st.open)) { sfx.error(); toast(n === 26 ? "This one opens on New Year's Day" : `No peeking! This one opens on December ${n}`); return; }
+  const g = H.door(n, S.level), r = { ...g.reward, items: { ...(g.reward.items || {}) } };
+  // goods that don't fit in a full barn turn into coins, so nothing is ever lost
+  for (const k in r.items) if (!G.addItem(k, r.items[k])) { r.coins = (r.coins || 0) + VALUE[k] * r.items[k]; delete r.items[k]; }
+  S.coins += r.coins || 0; S.hg += r.hg || 0;
+  st.open.push(n);
+  sfx.jingle(); sfx.collect(); haptic(true); if (n >= 24) { confetti(); sfx.fanfare(); }
+  modal(`<div class="bigart xpop">${xpic(g.pic)}</div><h2>${n === 25 ? 'Merry Christmas!' : n === 26 ? 'Happy New Year!' : `December ${n}`}</h2><p>${g.text}</p>
+    <div class="rewardrow">${rewardLine(r)}</div><button class="btn wide" data-act="closeModal">Thank you!</button>`);
+  G.save(); refreshHud(); renderSheet();
+}
+function waveAtSanta(x, y) {
+  const st = xmasState(); sfx.jingle(); haptic(true); confetti();
+  if (st.santa === dayKey()) { toast('Ho ho ho! Santa waves back.'); return; }
+  st.santa = dayKey(); const c = 20 + G.S.level * 6; G.S.coins += c; G.S.hg += 1;
+  toast(`Ho ho ho! Santa drops you a present: +${c} 🪙 +1 ⏳`); G.save(); refreshHud();
+}
+view.onSanta = () => { if (!document.hidden && $('#exp').hidden) sfx.jingle(); };
 const listJoin = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
 
 // ---------- "While you were away" ----------
@@ -1766,6 +1846,7 @@ window.__booted = true; { const bf = document.getElementById('bootFail'); if (bf
 {
   const sp = $('#splash'), bar = $('#splashBar'), msg = $('#splashMsg'), t0 = performance.now();
   const lines = ['Waking up Ollie…', 'Milo is doing zoomies…', 'Watering the wheat…', 'Ringing the town bell…', 'Feeding the chickens…'];
+  if (H.isHoliday()) { lines.splice(0, lines.length, ...H.HOLIDAY_SPLASH); msg.textContent = lines[0]; }
   let li = 0;
   const msgT = setInterval(() => { li = (li + 1) % lines.length; msg.textContent = lines[li]; }, 900);
   const step = () => {
@@ -1781,7 +1862,7 @@ window.__booted = true; { const bf = document.getElementById('bootFail'); if (bf
   if (sp) step();
 }
 setInterval(() => { refreshHud(); liveUpdate(); trackCoins(); if ($('#exp').hidden) questTick(); else updateEnergy(); }, 500);
-setInterval(() => { if (!$('#exp').hidden) return; planNap(); sunsetCheck(); }, 3000);
+setInterval(() => { if (!$('#exp').hidden) return; planNap(); sunsetCheck(); holidayHello(); }, 3000);
 setInterval(() => G.save(), 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) G.save(); });
 addEventListener('pagehide', () => G.save());

@@ -30,6 +30,8 @@
 <!-- the font loads in the background so a slow connection can never hold up the game starting -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="css/style.css">
+<!-- December 1 to January 1: Christmas colours from the very first moment (js/holiday.js does the rest) -->
+<script>(function () { var d = new Date(), m = d.getMonth(); if (m === 11 || (m === 0 && d.getDate() === 1)) document.documentElement.classList.add('xmas'); })();</script>
 </head>
 <body>
 <!-- painted loading screen; main.js fades it out once the farm is drawn -->
@@ -47,6 +49,8 @@
 <button id="hint" hidden></button>
 <div id="coach" hidden role="dialog" aria-label="Mayor Hattie's tour"></div>
 <button id="soundBtn" class="pill" aria-label="Sound on or off"><img class="ui" src="sprites/icon-sound.webp" alt=""></button>
+
+<button id="giftBtn" hidden aria-label="Gift calendar"><img src="sprites/x-giftred.webp" alt=""><i class="badge" id="giftBadge" hidden></i></button>
 
 <div id="toolbar">
   <button class="tb" data-tb="shop"><img src="sprites/icon-hammer.webp" alt=""><span>Build</span></button>

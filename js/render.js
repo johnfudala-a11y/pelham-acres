@@ -2,6 +2,7 @@
 // later each type can be swapped for an AI-generated sprite via SPRITES.
 import { TW, TH, MAP, BUILD, CROPS, ITEMS } from './data.js';
 import { S, now, fieldReady, jobsDone, animalState, rentDue, penAnimal, season, trainState } from './game.js';
+import { isHoliday, holidayDay, X_SPRITES, CAT_HATS, FOLK_HATS, BULBS } from './holiday.js';
 import { setNavGrid, planTo, wander, stepWalker, isWalking, unstick, walkable } from './nav.js';
 
 export const cam = { x: 0, y: 0, z: 1 };
@@ -17,26 +18,38 @@ const SPRITE_CFG = {
   kitchen: { k: 1, iso: 1 }, loom: { k: 1, iso: 1 }, cafe: { k: 1, iso: 1 },
   cottage: { k: 1, iso: 1 }, farmhouse: { k: 1, iso: 1 }, townhouse: { k: 0.85, iso: 1 }, manor: { k: 1, iso: 1 },
   townHall: { k: 1, iso: 1 }, generalStore: { k: 1, iso: 1 }, schoolhouse: { k: 1, iso: 1 }, clockTower: { k: 0.62, iso: 1 }, bandstand: { k: 1, iso: 1 }, station: { k: 1, iso: 1 },
+  xmasTree: { k: 0.9 }, snowman: { k: 0.72 }, presents: { k: 0.85 }, sapling: { k: 0.62 }, candyCanes: { k: 0.55 }, poinsettia: { k: 0.62 }, xlantern: { k: 0.42 }, nutcracker: { k: 0.4 }, gingerbread: { k: 0.96 }, sleigh: { k: 1 },
   flowers: { k: 0.92 }, hedge: { k: 0.85 }, bench: { k: 0.88 }, lamp: { k: 0.4 }, pond: { k: 0.97 }, gazebo: { k: 1, iso: 1 }, fountain: { k: 1, iso: 1 }, windmill: { k: 0.55, iso: 1 },
 };
-const SPRITE_NAMES = [...Object.keys(SPRITE_CFG), 'coop', 'cowshed', 'sheepfold', 'tree-spring', 'tree-summer', 'tree-fall', 'tree-winter', 'rock',
+const XMAS_DECOR = Object.keys(BUILD).filter(k => BUILD[k].holiday);   // only fetched in December, or once one has been placed
+const SPRITE_NAMES = [...Object.keys(SPRITE_CFG).filter(k => !XMAS_DECOR.includes(k)), 'coop', 'cowshed', 'sheepfold', 'tree-spring', 'tree-summer', 'tree-fall', 'tree-winter', 'rock',
   'chicken', 'cow', 'sheep', 'ollie', 'ollie-sleep', 'ollie-belly', 'milo', 'milo-sleep', 'milo-pounce', 'ollie-w1', 'ollie-w2', 'milo-r1', 'milo-r2', 'milo-sit','p-hattie', 'p-joe', 'p-dottie', 'p-tom', 'p-rosa', 'p-finch', 'p-ellis',
   'soil', 'sprout', 'growing', ...Object.keys(CROPS).map(c => 'crop-' + c),
   'tex-grass', 'tex-forest', 'windmill-sails', ...['buttercup', 'violet', 'clover', 'pebbles', 'mushroom', 'dirt', 'dandelion', 'log', 'shrub', 'duck', 'mallard', 'butterfly1', 'butterfly2', 'bird'].map(n => 'dc-' + n),
   ...['hattie', 'joe', 'dottie', 'tom', 'rosa', 'finch', 'ellis'].flatMap(id => ['p-' + id + '-w1', 'p-' + id + '-w2'])];
-export function loadSprites() {
-  const load = (n, tries) => {
-    const im = new Image();
-    im.decoding = 'async';
-    im.onerror = () => { if (tries < 3) setTimeout(() => load(n, tries + 1), 800 * (tries + 1)); else delete SPRITES[n]; };
-    im.src = `sprites/${n}.webp${tries ? '?r=' + tries : ''}`;
-    SPRITES[n] = im;
+// ---------- Christmas: snowy, lit-up versions of the pictures stand in for the everyday ones ----------
+let xmas = isHoliday();
+const SWAP = { 'tex-grass': 'x-tex-snow', 'tex-forest': 'x-tex-forest' };
+for (const n of X_SPRITES) SWAP[n] = 'x-' + n;
+const wanted = () => xmas ? [...SPRITE_NAMES.map(n => SWAP[n] || n), ...XMAS_DECOR, 'x-santahat', 'x-santa'] : SPRITE_NAMES;
+function load(n, tries) {
+  const im = new Image();
+  im.decoding = 'async';
+  im.onerror = () => {
+    if (tries < 3) return setTimeout(() => load(n, tries + 1), 800 * (tries + 1));
+    delete SPRITES[n]; failed.add(n);
+    const plain = Object.keys(SWAP).find(k => SWAP[k] === n); if (plain && !SPRITES[plain]) load(plain, 0);   // fall back to the everyday picture
   };
-  for (const n of SPRITE_NAMES) load(n, 0);
+  im.src = `sprites/${n}.webp${tries ? '?r=' + tries : ''}`;
+  SPRITES[n] = im;
 }
+const failed = new Set();
+const need = n => { if (!SPRITES[n] && !failed.has(n)) load(n, 0); };
+export function loadSprites() { for (const n of wanted()) need(n); }
 // share of the map pictures that have arrived (for the loading screen)
-export function spriteProgress() { let n = 0; for (const k of SPRITE_NAMES) { const s = SPRITES[k]; if (!s || s.complete) n++; } return n / SPRITE_NAMES.length; }
-const spr = n => { const s = SPRITES[n]; return s && s.complete && s.naturalWidth ? s : null; };
+export function spriteProgress() { const w = wanted(); let n = 0; for (const k of w) { const s = SPRITES[k]; if (!s || s.complete) n++; } return n / w.length; }
+const got = n => { const s = SPRITES[n]; return s && s.complete && s.naturalWidth ? s : null; };
+const spr = n => (xmas && SWAP[n] && got(SWAP[n])) || got(n);
 // draw an image with its bottom-centre at (cx, by), given width; flip mirrors horizontally
 function drawSprite(im, cx, by, w, flip, noShadow) {
   const h = w * im.naturalHeight / im.naturalWidth;
@@ -173,7 +186,8 @@ function drawField(o, t) {
     const sw = TW * 1.12, sh = sw * soil.naturalHeight / soil.naturalWidth;
     ctx.drawImage(soil, cx - sw / 2, top - sh * 0.06, sw, sh);
     ctx.restore();
-    poly(tile, null, 'rgba(60,35,15,.45)');
+    if (xmas) { poly(tile, 'rgba(244,249,255,.2)'); snowEdge(o.x, o.y, 1, 1, 3.5); }
+    else poly(tile, null, 'rgba(60,35,15,.45)');
     if (!o.crop) return;
     const p = Math.min(1, (t - o.start) / Math.max(1, o.end - o.start));
     const ripe = p >= 1 && spr('crop-' + o.crop);
@@ -221,13 +235,15 @@ function drawField(o, t) {
   }
 }
 
-function drawPath(o) { poly(diamond(o.x, o.y, 1, 1, 1), '#CFC6B4', 'rgba(90,80,60,.35)'); const [cx, cy] = P(o.x + 0.5, o.y + 0.5); ctx.fillStyle = 'rgba(120,110,90,.35)'; for (const [dx, dy] of [[-8, 0], [6, -3], [2, 5]]) { ctx.beginPath(); ctx.ellipse(cx + dx, cy + dy, 5, 2.5, 0, 0, 7); ctx.fill(); } }
+// a soft bank of snow around the inside edge of a plot
+function snowEdge(x, y, w, h, lw) { ctx.save(); poly(diamond(x, y, w, h, 1.2), null, null); ctx.strokeStyle = 'rgba(246,250,255,.92)'; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore(); }
+function drawPath(o) { poly(diamond(o.x, o.y, 1, 1, 1), xmas ? '#D3D6DC' : '#CFC6B4', xmas ? 'rgba(250,252,255,.9)' : 'rgba(90,80,60,.35)'); const [cx, cy] = P(o.x + 0.5, o.y + 0.5); ctx.fillStyle = 'rgba(120,110,90,.35)'; for (const [dx, dy] of [[-8, 0], [6, -3], [2, 5]]) { ctx.beginPath(); ctx.ellipse(cx + dx, cy + dy, 5, 2.5, 0, 0, 7); ctx.fill(); } }
 
 function drawTree(o, t) {
   const [cx, cy] = P(o.x + 0.5, o.y + 0.5);
   const v = hash(o.id), s = 0.85 + v * 0.35, sway = Math.sin(t / 900 + o.id) * 1.2;
   const tim = spr('tree-' + season().name.toLowerCase());
-  if (tim) { drawSprite(tim, cx + sway * 0.5, cy + 10, 62 * (0.9 + v * 0.2) * (season().name === 'Winter' ? 0.8 : 1), v > 0.5); return; }
+  if (tim) { drawSprite(tim, cx + sway * 0.5, cy + 10, 62 * (0.9 + v * 0.2) * (season().name === 'Winter' ? 0.8 : 1), v > 0.5); if (xmas && litTree(o)) treeLights(cx + sway * 0.5, cy + 10, 62 * (0.9 + v * 0.2) * 0.8, 62 * (0.9 + v * 0.2) * 0.8 * tim.naturalHeight / tim.naturalWidth, o.id, t); return; }
   ctx.fillStyle = 'rgba(0,0,0,.15)'; ctx.beginPath(); ctx.ellipse(cx + 4, cy + 2, 16 * s, 7 * s, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#6D4C30'; ctx.fillRect(cx - 3, cy - 18 * s, 6, 18 * s);
   const se = season(), si = SEASONS_IDX(se);
@@ -261,6 +277,7 @@ function drawWeather(pt) {
   const si = SEASONS_IDX(season());
   if (si === 1) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (xmas) return drawSnow(pt);
   const n = si === 3 ? 70 : 18;
   for (let i = 0; i < n; i++) {
     const r1 = hash(i * 7 + 1), r2 = hash(i * 13 + 5), sp = 20 + r2 * 30;
@@ -415,11 +432,12 @@ function drawPen(o, b, t) {
   // front fence goes in front of the animals
   const T = P(o.x, o.y), R = P(o.x + b.w, o.y), B = P(o.x + b.w, o.y + b.h), L = P(o.x, o.y + b.h);
   drawFenceRun(L, B, b.w * 3, true); drawFenceRun(B, R, b.h * 3, false, true);
+  if (xmas) garland(L, B, b.w * 3, o.id, t);
 }
 // Pen yard: packed earth with straw, a darker rim, scattered tufts. Seeded per pen so it doesn't flicker.
 function drawPenGround(o, b) {
   poly(diamond(o.x, o.y, b.w, b.h, 0), 'rgba(70,50,20,.35)');
-  poly(diamond(o.x, o.y, b.w, b.h, 2), b.animal === 'chicken' ? '#CDB17A' : b.animal === 'cow' ? '#A9C46E' : '#B5CF84');
+  poly(diamond(o.x, o.y, b.w, b.h, 2), xmas ? '#E6EDF5' : b.animal === 'chicken' ? '#CDB17A' : b.animal === 'cow' ? '#A9C46E' : '#B5CF84');
   ctx.save(); ctx.clip();
   const [tx, ty] = P(o.x, o.y), [bx, by] = P(o.x + b.w, o.y + b.h);
   const g = ctx.createLinearGradient(tx, ty, bx, by);
@@ -439,14 +457,14 @@ function drawPenGround(o, b) {
     penTex.set(key, tex);
   }
   ctx.strokeStyle = 'rgba(232,200,110,.75)'; ctx.lineWidth = 1; ctx.stroke(tex.straw);
-  ctx.fillStyle = 'rgba(110,80,40,.28)'; ctx.fill(tex.dirt);
-  ctx.fillStyle = 'rgba(70,120,40,.5)'; ctx.fill(tex.tuft);
+  ctx.fillStyle = xmas ? 'rgba(90,125,180,.22)' : 'rgba(110,80,40,.28)'; ctx.fill(tex.dirt);
+  if (!xmas) { ctx.fillStyle = 'rgba(70,120,40,.5)'; ctx.fill(tex.tuft); }
   ctx.restore();
 }
 const penTex = new Map();
 // A rustic post-and-rail fence from p1 to p2 with n sections: shaded rails, posts with caps.
 function drawFenceRun(p1, p2, n, leftFace, gate) {
-  const side = leftFace ? '#8A5E33' : '#74492A', top = '#B88A55', post = '#6B4424', cap = '#C69C66';
+  const side = leftFace ? '#8A5E33' : '#74492A', top = xmas ? '#FFFFFF' : '#B88A55', post = '#6B4424', cap = xmas ? '#FFFFFF' : '#C69C66';
   const at = k => [p1[0] + (p2[0] - p1[0]) * k / n, p1[1] + (p2[1] - p1[1]) * k / n];
   const gateK = gate ? Math.floor(n / 2) : -1;
   for (const h of [5, 11]) {
@@ -454,7 +472,7 @@ function drawFenceRun(p1, p2, n, leftFace, gate) {
       if (k === gateK) continue;
       const [ax, ay] = at(k), [cx, cy] = at(k + 1);
       ctx.fillStyle = side; ctx.beginPath(); ctx.moveTo(ax, ay - h); ctx.lineTo(cx, cy - h); ctx.lineTo(cx, cy - h + 3); ctx.lineTo(ax, ay - h + 3); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = top; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, ay - h); ctx.lineTo(cx, cy - h); ctx.stroke();
+      ctx.strokeStyle = top; ctx.lineWidth = xmas ? 1.8 : 1; ctx.beginPath(); ctx.moveTo(ax, ay - h); ctx.lineTo(cx, cy - h); ctx.stroke();
     }
   }
   if (gateK >= 0) {
@@ -468,7 +486,7 @@ function drawFenceRun(p1, p2, n, leftFace, gate) {
     ctx.fillStyle = 'rgba(40,25,10,.22)'; ctx.beginPath(); ctx.ellipse(x + 1, y + 1, 3, 1.3, 0, 0, 7); ctx.fill();
     ctx.fillStyle = post; ctx.fillRect(x - 1.8, y - 15, 3.6, 15);
     ctx.fillStyle = 'rgba(255,220,170,.35)'; ctx.fillRect(x - 1.8, y - 15, 1.2, 15);
-    ctx.fillStyle = cap; ctx.beginPath(); ctx.ellipse(x, y - 15, 1.9, 0.9, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = cap; ctx.beginPath(); ctx.ellipse(x, y - 15, xmas ? 2.8 : 1.9, xmas ? 2 : 0.9, 0, 0, 7); ctx.fill();
   }
 }
 
@@ -485,6 +503,7 @@ function drawDecor(o, b, t) {
     case 'bench': drawBoxPlain(o.x + 0.25, o.y + 0.35, 0.5, 0.3, 7, '#8E5B2E'); break;
     case 'fence': {
       const a = P(o.x, o.y + 0.5), c = P(o.x + 1, o.y + 0.5); ctx.strokeStyle = '#F2EBDD'; ctx.lineWidth = 2.5;
+      if (xmas) { drawFenceRun(a, c, 3, true); garland(a, c, 3, o.id, t); break; }   // rustic and snow-capped, so it shows up against the snow
       for (const hgt of [5, 11]) { ctx.beginPath(); ctx.moveTo(a[0], a[1] - hgt); ctx.lineTo(c[0], c[1] - hgt); ctx.stroke(); }
       for (let k = 0; k <= 3; k++) { const x = a[0] + (c[0] - a[0]) * k / 3, y = a[1] + (c[1] - a[1]) * k / 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 15); ctx.stroke(); }
       break;
@@ -661,6 +680,7 @@ function drawLife(pt, tall, vis) {
     }
   }
   if (night) return;
+  if (season().name !== 'Winter') {
   // butterflies flit around flower beds and the middle of the farm
   const spots = tall.filter(o => o.t === 'flowers').slice(0, 6).map(o => [o.x + 0.5, o.y + 0.5]).concat([[13, 13], [17, 16]]);
   spots.forEach(([gx, gy], i) => {
@@ -670,6 +690,7 @@ function drawLife(pt, tall, vis) {
     ctx.save(); ctx.translate(px, py - 26 - Math.sin(tt * 2.3) * 6); ctx.rotate(Math.sin(tt) * 0.4); ctx.scale(flap, 1);
     ctx.drawImage(im, -6, -5, 12, 12 * im.naturalHeight / im.naturalWidth); ctx.restore();
   });
+  }
   // now and then a pair of songbirds crosses the sky
   const cyc = 26000, k = (pt % cyc) / 7000, bim = spr('dc-bird');
   if (k < 1 && bim) {
@@ -689,8 +710,9 @@ const SKY = [[0, [92, 104, 168]], [4.8, [92, 104, 168]], [6.2, [255, 196, 168]],
   [16.8, [255, 255, 255]], [18.2, [255, 222, 172]], [19.4, [236, 168, 160]], [20.6, [124, 118, 176]], [21.4, [92, 104, 168]], [24, [92, 104, 168]]];
 const localHour = () => { if (view.debugHour != null) return view.debugHour; const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
 export function skyNow() {
-  const h = localHour(); let i = 0; while (i < SKY.length - 2 && SKY[i + 1][0] <= h) i++;
-  const [h0, c0] = SKY[i], [h1, c1] = SKY[i + 1], k = (h - h0) / (h1 - h0 || 1);
+  const h = localHour(), hs = xmas && h > 14.5 ? Math.min(24, h + 2.2 * Math.min(1, h - 14.5)) : h;   // December evenings come early, so the lights get to shine
+  let i = 0; while (i < SKY.length - 2 && SKY[i + 1][0] <= hs) i++;
+  const [h0, c0] = SKY[i], [h1, c1] = SKY[i + 1], k = (hs - h0) / (h1 - h0 || 1);
   const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
   const glow = Math.max(0, Math.min(1, (215 - (c[0] + c[1] + c[2]) / 3) / 80));   // how dark it is -> how much lights show
   // weather: some mornings are rainy or misty (same for everyone on a given day)
@@ -790,12 +812,21 @@ function drawLighting(pt, tall) {
     for (const o of tall) {
       const b = BUILD[o.t]; let gx, gy, r, a;
       if (o.t === 'lamp') { [gx, gy] = P(o.x + 0.5, o.y + 0.5); gy -= 36; r = 46; a = 0.5; }
+      else if (o.t === 'xmasTree') { [gx, gy] = P(o.x + 1, o.y + 1); gy -= 46; r = 120; a = 0.42; }
+      else if (o.t === 'xlantern' || o.t === 'sapling' || o.t === 'gingerbread') { [gx, gy] = P(o.x + 0.5, o.y + 0.5); gy -= 14; r = 40; a = 0.42; }
       else if (['house', 'producer', 'civic', 'station', 'storage'].includes(b.kind)) { [gx, gy] = P(o.x + b.w / 2 + 0.3, o.y + b.h / 2 + 0.3); gy -= 14; r = footW(b) * 0.42; a = 0.28; }
       else continue;
       const flick = 0.92 + Math.sin(pt / 170 + o.id * 3) * 0.05;
       const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, r);
       gr.addColorStop(0, `rgba(255,190,90,${a * glow * flick})`); gr.addColorStop(1, 'rgba(255,170,60,0)');
       ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(gx, gy, r, 0, 7); ctx.fill();
+    }
+    if (xmas) {
+      ctx.imageSmoothingQuality = 'low';
+      for (const o of tall) twinkle(o, pt, glow);
+      for (const [cx, by, w, h, id] of nightTrees) stampGlows(TREE_PTS[id & 3], cx, by, w, h, false, 12, id, pt, glow);
+      for (let i = 0; i < nightBulbs.length; i += 4) { ctx.globalAlpha = glow * (0.3 + nightBulbs[i + 3] * 0.7); ctx.drawImage(glowImg(nightBulbs[i + 2]), nightBulbs[i] - 6, nightBulbs[i + 1] - 6, 12, 12); }
+      ctx.globalAlpha = 1;
     }
     if (season().name !== 'Winter') drawFireflies(pt, sky, glow);
   }
@@ -838,7 +869,7 @@ function drawDecals(vis, se) {
   for (let gy = 1; gy < MAP - 1; gy++) for (let gx = 1; gx < MAP - 1; gx++) {
     const h = hash(gx * 131 + gy * 977); if (h > 0.13) continue;
     const name = DECALS[Math.floor(hash(gx * 7 + gy * 3 + 5) * DECALS.length)];
-    if (se.name === 'Winter' && !WINTER_OK.has(name)) continue;
+    if (se.name === 'Winter' && !WINTER_OK.has(name) || xmas && name === 'dirt') continue;
     if (gridAt(gx, gy)) continue;
     const ox = hash(gx + gy * 31) * 0.5 + 0.25, oy = hash(gx * 17 + gy) * 0.5 + 0.25;
     const [cx, cy] = P(gx + ox, gy + oy); if (!vis(cx, cy)) continue;
@@ -861,6 +892,7 @@ function groundPaths() {
 }
 export function draw() {
   const t = now(), pt = performance.now();
+  if (xmas !== isHoliday()) { xmas = isHoliday(); loadSprites(); }   // midnight on December 1 or January 2
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const se = season();
   ctx.fillStyle = se.bg; ctx.fillRect(0, 0, W, H);
@@ -868,10 +900,11 @@ export function draw() {
   ctx.imageSmoothingQuality = 'high';
   // world-space rectangle covering the whole screen (for the forest beyond the farm)
   const wx0 = (-W / 2 - cam.x) / cam.z, wy0 = (-H / 2 - cam.y) / cam.z, ww = W / cam.z, wh = H / cam.z;
-  const forest = pat('tex-forest', 2.2);
+  const snowy = xmas && got('x-tex-snow') && got('x-tex-forest');
+  const forest = snowy ? pat('x-tex-forest', 1.1) : pat('tex-forest', 2.2);
   if (forest) {
     ctx.fillStyle = forest; ctx.fillRect(wx0, wy0, ww, wh);
-    ctx.fillStyle = se.name === 'Winter' ? 'rgba(235,242,248,.5)' : se.name === 'Fall' ? 'rgba(170,110,40,.28)' : 'rgba(20,40,10,.18)';
+    ctx.fillStyle = snowy ? 'rgba(200,220,245,.12)' : se.name === 'Winter' ? 'rgba(235,242,248,.5)' : se.name === 'Fall' ? 'rgba(170,110,40,.28)' : 'rgba(20,40,10,.18)';
     ctx.fillRect(wx0, wy0, ww, wh);
   }
 
@@ -879,33 +912,35 @@ export function draw() {
   const vis = (px, py) => { const sx = px * z + W / 2 + cam.x, sy = py * z + H / 2 + cam.y; return sx > -margin * z && sx < W + margin * z && sy > -margin * z * 2 && sy < H + margin * z * 2; };
 
   // ground: the checkerboard is two pre-built shapes (2 fills instead of 900 tiles every frame)
-  const GP = groundPaths(), grass = pat('tex-grass', 0.55);
+  const GP = groundPaths(), grass = snowy ? pat('x-tex-snow', 0.9) : pat('tex-grass', 0.55);
   if (grass) {
     // painted meadow over the whole farm, tinted for the season
     const map = new Path2D(); const d = diamond(0, 0, MAP, MAP); map.moveTo(...d[0]); for (let i = 1; i < 4; i++) map.lineTo(...d[i]); map.closePath();
     ctx.fillStyle = grass; ctx.fill(map);
     const tint = { Spring: 'rgba(190,240,140,.14)', Summer: 'rgba(255,240,170,.06)', Fall: 'rgba(205,150,60,.26)', Winter: 'rgba(240,246,252,.62)' }[se.name];
-    if (tint) { ctx.fillStyle = tint; ctx.fill(map); }
+    if (tint && !snowy) { ctx.fillStyle = tint; ctx.fill(map); }
     // soft shadow where the farm meets the forest
-    ctx.save(); ctx.clip(map); ctx.strokeStyle = 'rgba(20,35,10,.28)'; ctx.lineWidth = 26; ctx.stroke(map); ctx.lineWidth = 10; ctx.stroke(map); ctx.restore();
+    ctx.save(); ctx.clip(map); ctx.strokeStyle = snowy ? 'rgba(40,70,120,.14)' : 'rgba(20,35,10,.28)'; ctx.lineWidth = 26; ctx.stroke(map); ctx.lineWidth = 10; ctx.stroke(map); ctx.restore();
     drawDecals(vis, se);
     // the tile grid only shows while you're placing something or planting
-    if (view.ghost || view.plantCrop) { ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1; ctx.stroke(GP.even); ctx.stroke(GP.odd); }
+    if (view.ghost || view.plantCrop) { ctx.strokeStyle = snowy ? 'rgba(70,110,170,.22)' : 'rgba(255,255,255,.22)'; ctx.lineWidth = 1; ctx.stroke(GP.even); ctx.stroke(GP.odd); }
   } else {
     ctx.fillStyle = se.ground[0]; ctx.fill(GP.even);
     ctx.fillStyle = se.ground[1]; ctx.fill(GP.odd);
     ctx.strokeStyle = 'rgba(0,0,0,0.025)'; ctx.lineWidth = 1; ctx.stroke(GP.lines);
   }
   // map edge
-  ctx.strokeStyle = 'rgba(40,70,25,.5)'; ctx.lineWidth = 3; poly(diamond(0, 0, MAP, MAP), null, null); ctx.stroke();
+  ctx.strokeStyle = snowy ? 'rgba(255,255,255,.85)' : 'rgba(40,70,25,.5)'; ctx.lineWidth = 3; poly(diamond(0, 0, MAP, MAP), null, null); ctx.stroke();
 
   const g = view.ghost;
   const hidden = g && g.move;
+  nightBulbs.length = nightTrees.length = 0;
   const flat = [], tall = [];
   for (const o of S.objs) {
     if (o === hidden) continue;
     const b = BUILD[o.t];
     const [cx, cy] = P(o.x + b.w / 2, o.y + b.h / 2);
+    if (b.holiday) need(o.t);
     if (!vis(cx, cy - heightOf(o) / 2)) continue;
     (isFlat(o) ? flat : tall).push(o);
   }
@@ -959,6 +994,7 @@ export function draw() {
   }
   ctx.restore();
   drawGuide(pt);
+  if (xmas) drawHolidaySky(pt);
   drawWeather(pt);
 }
 // bouncing arrow pointing at whatever the current hint is about
@@ -987,9 +1023,9 @@ function drawObj(o, t) {
     if (land) { ctx.save(); ctx.translate(cx, by); ctx.scale(1 + land, 1 - land); ctx.translate(-cx, -by); }
     if (cfg.iso) {
       // contact shadow along the footprint, then the building with its front corner on the footprint's front corner
-      poly(diamond(o.x, o.y, b.w, b.h), 'rgba(40,30,10,.18)');
+      poly(diamond(o.x, o.y, b.w, b.h), xmas ? 'rgba(60,95,150,.13)' : 'rgba(40,30,10,.18)');
       const sw = footW(b) * cfg.k * squishOf(o), sh = drawSprite(sp, cx, by + 3 + (cfg.dy || 0), sw, !!o.flip, true);
-      if (o.t === 'windmill') drawSails(cx - sw / 2 + sw * 0.27, by + 3 - sh + sh * 0.31, footW(b) * 0.62, t);
+      if (o.t === 'windmill') drawSails(cx - sw / 2 + sw * 0.27, by + 3 - sh + sh * (xmas && got('x-windmill') ? 0.35 : 0.31), footW(b) * 0.62, t);
       if (land) ctx.restore();
       buildFx(o, b, cx, by, sh);
     } else { drawSprite(sp, cx, by + 4 + (cfg.dy || 0), footW(b) * cfg.k, !!o.flip, lot); if (land) ctx.restore(); }
@@ -1060,15 +1096,15 @@ function buildFx(o, b, cx, by, sh) {
 function star(x, y, r) { ctx.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, rr = i % 2 ? r * 0.4 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); }
 // A packed-earth lot exactly on the building's grid squares, so it reads as standing on its tiles.
 function drawLot(o, b) {
-  poly(diamond(o.x, o.y, b.w, b.h, 1), 'rgba(122,96,54,.55)');
-  poly(diamond(o.x, o.y, b.w, b.h, 3), '#CDB98E');
+  poly(diamond(o.x, o.y, b.w, b.h, 1), xmas ? 'rgba(255,255,255,.75)' : 'rgba(122,96,54,.55)');
+  poly(diamond(o.x, o.y, b.w, b.h, 3), xmas ? '#DDE6F0' : '#CDB98E');
   ctx.save(); ctx.clip();
   // soft shade toward the back corners, gravel speckles
   const [tx, ty] = P(o.x, o.y), [bx, byy] = P(o.x + b.w, o.y + b.h);
   const g = ctx.createLinearGradient(tx, ty, bx, byy);
-  g.addColorStop(0, 'rgba(90,70,40,.28)'); g.addColorStop(0.6, 'rgba(90,70,40,0)');
+  g.addColorStop(0, xmas ? 'rgba(70,100,150,.3)' : 'rgba(90,70,40,.28)'); g.addColorStop(0.6, xmas ? 'rgba(70,100,150,0)' : 'rgba(90,70,40,0)');
   ctx.fillStyle = g; ctx.fillRect(Math.min(tx, bx) - 200, ty, 400 + Math.abs(bx - tx), byy - ty);
-  ctx.fillStyle = 'rgba(110,88,52,.35)';
+  ctx.fillStyle = xmas ? 'rgba(255,255,255,.9)' : 'rgba(110,88,52,.35)';
   for (let i = 0; i < 6 * b.w * b.h; i++) {
     const u = ((o.x * 7 + i * 13) % 17) / 17, v = ((o.y * 11 + i * 7) % 19) / 19;
     const [sx, sy] = P(o.x + u * b.w, o.y + v * b.h);
@@ -1168,7 +1204,8 @@ function drawCat(c, pt) {
     else { im = spr('milo-sleep'); w = 28; }
     im = im || cim;
     if (rock) { ctx.save(); ctx.translate(px, py + 3); ctx.rotate(rock); ctx.translate(-px, -(py + 3)); }
-    drawSprite(im, px, py + 3 - lift, w + (c.nap ? Math.sin(pt / 700) * 0.6 : 0), c.face < 0);
+    const cw = w + (c.nap ? Math.sin(pt / 700) * 0.6 : 0);
+    drawSprite(im, px, py + 3 - lift, cw, c.face < 0); catHat(im, px, py + 3 - lift, cw, c.face < 0);
     if (rock) ctx.restore();
     if (reacting) catHearts(px, py, 1 - k, c.id);
     if (c.nap) napExtras(c, px, py, pt);
@@ -1195,7 +1232,7 @@ function drawCat(c, pt) {
       if (s) { im = s; w = 20; }
     }
     const breathe = c.nap ? Math.sin(pt / 700) * 0.6 : (!moving ? Math.sin(pt / 900 + c.x) * 0.3 : 0);
-    drawSprite(im, px, py + 3 - lift, w + breathe, c.face < 0);
+    drawSprite(im, px, py + 3 - lift, w + breathe, c.face < 0); catHat(im, px, py + 3 - lift, w + breathe, c.face < 0);
     if (c.nap) napExtras(c, px, py, pt);
     return;
   }
@@ -1372,6 +1409,8 @@ function drawPerson(p, pt) {
     ctx.rotate(tilt);
     ctx.scale((p.face < 0 ? -1 : 1) * (1 + squash * 0.6), 1 - squash);
     ctx.drawImage(img, -w / 2, -h, w, h);
+    const hat = xmas && got('x-santahat');
+    if (hat) { const f = FOLK_HATS[p.id], hx = (f ? f[img === w1 ? 1 : img === w2 ? 2 : 0] : 0.5) - 0.5, ww = 14, hh2 = ww * hat.naturalHeight / hat.naturalWidth; ctx.drawImage(hat, hx * w - ww * 0.46, -h * 0.915 - hh2, ww, hh2); }
     ctx.restore();
     drawBadge(p, px, py, pt);
     return;
@@ -1443,4 +1482,118 @@ export function hit(sx, sy) {
   }
   for (const o of drawList) { const b = BUILD[o.t]; if (isFlat(o) && tx >= o.x && tx < o.x + b.w && ty >= o.y && ty < o.y + b.h) return o; }
   return null;
+}
+
+// ---------- Christmas extras ----------
+// a Santa hat on whichever pose the cat is in
+function catHat(im, cx, by, w, flip) {
+  const hat = xmas && got('x-santahat'); if (!hat) return;
+  const name = Object.keys(CAT_HATS).find(k => SPRITES[k] === im); if (!name) return;
+  const [fx, fy, fw, tilt] = CAT_HATS[name], h = w * im.naturalHeight / im.naturalWidth, hwid = w * fw * 1.25, hh2 = hwid * hat.naturalHeight / hat.naturalWidth;
+  ctx.save(); ctx.translate(cx, by); if (flip) ctx.scale(-1, 1);
+  ctx.translate((fx - 0.5) * w, (fy - 1) * h); ctx.rotate(tilt);
+  ctx.drawImage(hat, -hwid * 0.46, -hh2 * 0.95, hwid, hh2); ctx.restore();
+}
+// soft round glows, one per bulb colour, painted once and stamped (much lighter than a gradient per bulb)
+const BULB_RGB = ['255,80,70', '255,205,90', '95,235,120', '95,170,255'];
+const _glow = [];
+function glowImg(c) {
+  if (_glow[c]) return _glow[c];
+  const g = document.createElement('canvas'); g.width = g.height = 32; const x = g.getContext('2d'), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(0.14, `rgba(${BULB_RGB[c]},.95)`); gr.addColorStop(0.4, `rgba(${BULB_RGB[c]},.3)`); gr.addColorStop(1, `rgba(${BULB_RGB[c]},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+  const im = new Image(); im.src = g.toDataURL();   // stamping a picture is many times faster than stamping a canvas
+  return (_glow[c] = im);
+}
+// where an object's picture sits on the map (matches drawObj / drawPen)
+function pictureBox(o) {
+  const b = BUILD[o.t], im = spr(o.t); if (!im) return null;
+  if (b.kind === 'pen') { const w = TW * 1.12; return { cx: P(o.x + 0.5, o.y + 0.5)[0], by: P(o.x + 1, o.y + 1)[1] + 3, w, h: w * im.naturalHeight / im.naturalWidth }; }
+  const cfg = SPRITE_CFG[o.t]; if (!cfg) return null;
+  const w = footW(b) * cfg.k; return { cx: P(o.x + b.w / 2, o.y + b.h / 2)[0], by: P(o.x + b.w, o.y + b.h)[1] + (cfg.iso ? 3 : 4), w, h: w * im.naturalHeight / im.naturalWidth };
+}
+// After dark, every painted bulb on the Christmas pictures glows and twinkles.
+// Zoomed out, fewer (slightly bigger) glows look the same and are much easier on the iPad.
+const lightStep = () => cam.z < 0.6 ? 4 : cam.z < 0.85 ? 3 : cam.z < 1.1 ? 2 : 1;
+function stampGlows(pts, cx, by, w, h, flip, size, seed, pt, glow) {
+  const step = lightStep(), big = size * (step > 1 ? 1.25 : 1);
+  for (let i = seed % step; i < pts.length; i += step) {
+    const [fx, fy, c] = pts[i], tw = 0.5 + 0.5 * Math.sin(pt / 420 + i * 1.9 + seed), r = big * (0.8 + tw * 0.35);
+    ctx.globalAlpha = glow * (0.28 + tw * 0.7);
+    ctx.drawImage(glowImg(c), cx + (flip ? 0.5 - fx : fx - 0.5) * w - r / 2, by - h * (1 - fy) - r / 2, r, r);
+  }
+}
+function twinkle(o, pt, glow) {
+  const pts = BULBS[o.t]; if (!pts || (SWAP[o.t] && !got(SWAP[o.t]))) return;
+  const bx = pictureBox(o); if (bx) stampGlows(pts, bx.cx, bx.by, bx.w, bx.h, !!o.flip, o.t === 'xmasTree' ? 17 : 11, Math.abs(o.id), pt, glow);
+}
+let nightBulbs = [];
+const COL = ['#E8453C', '#FFCB4D', '#3FBF5F', '#4D9BF0'];
+function bulb(x, y, i, t) {
+  ctx.fillStyle = COL[i & 3]; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill();
+  nightBulbs.push(x, y, i & 3, 0.5 + 0.5 * Math.sin(t / 420 + i * 2.3));   // its glow is added once the dark has been painted
+}
+// some of the farm's own evergreens get a spiral of lights
+const litTree = o => hash(o.id * 31 + 7) < 0.34;
+const TREE_PTS = [0, 1, 2, 3].map(v => Array.from({ length: 12 }, (_, i) => { const k = i / 12, a = k * 15 + v * 1.7; return [0.5 + Math.sin(a) * 0.36 * (1 - k * 0.85), 0.74 - k * 0.6 + Math.cos(a) * 0.02, i + v & 3]; }));
+let nightTrees = [];
+function treeLights(cx, by, w, h, id) {
+  for (const [fx, fy, c] of TREE_PTS[id & 3]) { ctx.fillStyle = COL[c]; ctx.beginPath(); ctx.arc(cx + (fx - 0.5) * w, by - h * (1 - fy), 1.5, 0, 7); ctx.fill(); }
+  nightTrees.push([cx, by, w, h, id]);
+}
+// a swag of lights along a fence
+function garland(p1, p2, n, id, t) {
+  for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) {
+    const f = (k + j / 3) / n, sag = Math.sin(j / 3 * Math.PI) * 3;
+    bulb(p1[0] + (p2[0] - p1[0]) * f, p1[1] + (p2[1] - p1[1]) * f - 13 + sag, k * 3 + j + id, t);
+  }
+}
+// thick, slow snow in three sizes; the blue edge keeps it visible against the white ground
+function drawSnow(pt) {
+  const n = Math.min(150, Math.round(W * H / 6500));
+  for (let i = 0; i < n; i++) {
+    const r1 = hash(i * 7 + 1), r2 = hash(i * 13 + 5), big = i % 9 === 0, r = big ? 3.6 + r1 * 1.6 : 1.2 + r1 * 1.9, sp = big ? 46 + r2 * 20 : 18 + r2 * 26;
+    const y = ((r1 * H + pt / 1000 * sp) % (H + 20)) - 10, x = (r2 * (W + 60) + Math.sin(pt / 1600 + i) * 26 + pt / 1000 * 5) % (W + 60) - 30;
+    ctx.fillStyle = 'rgba(120,155,205,.28)'; ctx.beginPath(); ctx.arc(x + 0.7, y + 0.9, r, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${big ? 0.8 : 0.95})`; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  }
+}
+// Santa's sleigh crosses the sky soon after you arrive and every minute and a half after that; fireworks on New Year's
+const SANTA_EVERY = 90000, SANTA_TIME = 15000;
+export const santa = { on: false, x: 0, y: 0, w: 0, h: 0, waved: 0 };
+let santaRun = -1;
+function drawHolidaySky(pt) {
+  ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const n = holidayDay(), h = localHour();
+  if ((n === 31 || n === 32) && (h >= 17.5 || h < 1.5)) drawFireworks(pt);
+  const at = pt - 14000, run = Math.floor(at / SANTA_EVERY), k = (at % SANTA_EVERY) / SANTA_TIME, im = got('x-santa');
+  santa.on = at > 0 && k < 1 && !!im && n <= 25;   // after Christmas he's home with his feet up
+  if (santa.on) {
+    const left = run % 2 === 1, w = Math.min(300, Math.max(190, W * 0.26)), sh = w * im.naturalHeight / im.naturalWidth;
+    const prog = -w + k * (W + w * 2), cx = left ? W - prog : prog, cy = H * (0.2 + hash(run + 3) * 0.12) - Math.sin(k * Math.PI) * H * 0.05 + Math.sin(pt / 420) * 5;
+    Object.assign(santa, { x: cx, y: cy, w, h: sh });
+    if (santaRun !== run) { santaRun = run; if (view.onSanta) view.onSanta(); }
+    ctx.fillStyle = '#FFE9A0';   // a trail of stardust
+    for (let i = 0; i < 26; i++) {
+      const q = i / 26, tx = cx + (left ? 1 : -1) * (w * 0.42 + q * w * 0.95) , ty = cy + sh * 0.2 + Math.sin(q * 9 + pt / 300) * 8 + q * 16;
+      ctx.globalAlpha = (1 - q) * (0.4 + 0.6 * Math.abs(Math.sin(pt / 130 + i * 2.2))); star(tx, ty, 1.5 + (1 - q) * 3.4);
+    }
+    ctx.globalAlpha = 1; ctx.translate(cx, cy); if (left) ctx.scale(-1, 1); ctx.rotate(Math.sin(pt / 600) * 0.03 - 0.05);
+    ctx.drawImage(im, -w / 2, -sh / 2, w, sh);
+  }
+  ctx.restore();
+}
+function drawFireworks(pt) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (let j = 0; j < 4; j++) {
+    const cyc = 2600 + j * 470, run = Math.floor(pt / cyc) * 7 + j, k = (pt % cyc) / cyc, x = W * (0.12 + hash(run) * 0.76), y = H * (0.1 + hash(run + 50) * 0.24), c = Math.floor(hash(run + 9) * 4);
+    if (k < 0.22) { const q = k / 0.22; ctx.globalAlpha = 0.8; ctx.drawImage(glowImg(1), x - 6, H * 0.75 + (y - H * 0.75) * q - 6, 12, 12); continue; }   // the rocket climbing
+    const q = (k - 0.22) / 0.78, R = Math.min(W, H) * (0.15 + hash(run + 4) * 0.12) * (1 - (1 - q) ** 3);
+    if (q < 0.14) { ctx.globalAlpha = 1 - q / 0.14; ctx.drawImage(glowImg(c), x - 90, y - 90, 180, 180); }   // the flash
+    for (let i = 0; i < 54; i++) {
+      const a = i / 54 * Math.PI * 2 + run, rr = R * [1, 0.72, 0.42][i % 3], s = 24 * (1 - q * 0.55);
+      ctx.globalAlpha = Math.max(0, 1 - q * q); ctx.drawImage(glowImg((c + i % 2) & 3), x + Math.cos(a) * rr - s / 2, y + Math.sin(a) * rr + q * q * 34 - s / 2, s, s);
+    }
+  }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
